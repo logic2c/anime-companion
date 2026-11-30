@@ -29,7 +29,10 @@ body {
 }
 
 .logo {
-  font-size: 24px;
+  flex: none;
+  object-fit: contain;
+  border-radius: 14px;
+  background: #e8e8fc;
 }
 
 h1 {
@@ -77,7 +80,7 @@ h1 {
   border: none;
   border-radius: 12px;
   padding: 10px 14px;
-  background: linear-gradient(135deg, #ff758f, #ff8fab);
+  background: linear-gradient(135deg, #4c51a3, #6952a9);
   color: #fff;
   font-size: 14px;
   font-weight: 600;
@@ -91,7 +94,7 @@ h1 {
 
 .primary-btn.active {
   background: #36364d;
-  border: 1px solid rgba(255, 117, 143, 0.6);
+  border: 1px solid #a4a1ed;
 }
 
 .sub-actions {
@@ -116,15 +119,15 @@ h1 {
 }
 
 .sub-btn.on {
-  border-color: #ff758f;
-  background: rgba(255, 117, 143, 0.2);
+  border-color: #a4a1ed;
+  background: rgba(164, 161, 237, 0.2);
   color: #fff;
 }
 
 .ghost-btn {
-  border: 1px dashed rgba(255, 166, 198, 0.45);
+  border: 1px dashed rgba(176, 177, 245, 0.55);
   background: transparent;
-  color: #ffc2d4;
+  color: #d9d8ff;
   border-radius: 10px;
   padding: 8px 10px;
   font-size: 12.5px;
@@ -132,7 +135,7 @@ h1 {
 }
 
 .ghost-btn:hover {
-  background: rgba(255, 117, 143, 0.1);
+  background: rgba(164, 161, 237, 0.1);
 }
 
 .hint {

@@ -42,7 +42,7 @@
 
   function renderState(state) {
     if (!state) return;
-    btnToggle.textContent = state.enabled ? "隐藏看番搭子" : "唤出看番搭子";
+    btnToggle.textContent = state.enabled ? "隐藏知更鸟" : "唤出知更鸟";
     btnToggle.classList.toggle("active", Boolean(state.enabled));
 
     btnWatch.disabled = !state.enabled;

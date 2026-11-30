@@ -87,7 +87,7 @@
       document.body.appendChild(this.host);
       document.addEventListener("fullscreenchange", this._onFullscreenChange);
       window.addEventListener("resize", this._onResize);
-      this._updateSideOrientation();
+      this._clampAndOrient();
 
       this.animator.start();
       this.els.miniImg.src = this._resolvePoseSrc("idle");
@@ -98,7 +98,7 @@
       if (this.host) {
         this.host.style.display = "block";
         this.visible = true;
-        this._updateSideOrientation();
+        this._clampAndOrient();
         if (this.animator) this.animator.start();
       }
     }
@@ -134,6 +134,7 @@
         this.animator.refreshCurrentSource();
       }
       this.els.miniImg.src = this._resolvePoseSrc("idle");
+      if (this.host?.isConnected) this._clampAndOrient();
     }
 
     setEmotion(emotion, bounce = true) {
@@ -228,6 +229,7 @@
       } else if (this.animator) {
         this.animator.start();
       }
+      this._clampAndOrient();
     }
 
     _spawnParticles(symbols) {
@@ -305,16 +307,16 @@
 
     _clampAndOrient() {
       if (!this.host) return;
-      const rect = this.host.getBoundingClientRect();
-      if (this.host.style.left && this.host.style.left !== "auto") {
-        const maxLeft = Math.max(0, window.innerWidth - 130);
-        const maxTop = Math.max(0, window.innerHeight - 150);
-        const nextLeft = Math.max(0, Math.min(maxLeft, rect.left));
-        const nextTop = Math.max(0, Math.min(maxTop, rect.top));
-        this.host.style.left = `${nextLeft}px`;
-        this.host.style.top = `${nextTop}px`;
-      }
       this._updateSideOrientation();
+      if (this.host.style.left && this.host.style.left !== "auto") {
+        const handle = this.minimized ? this.els.miniBall : this.els.avatarWrap;
+        const rect = handle.getBoundingClientRect();
+        if (!rect.width || !rect.height) return;
+        const left = Math.max(0, Math.min(rect.left, window.innerWidth - rect.width));
+        const top = Math.max(0, Math.min(rect.top, window.innerHeight - rect.height));
+        this.host.style.left = `${parseFloat(this.host.style.left) + left - rect.left}px`;
+        this.host.style.top = `${parseFloat(this.host.style.top) + top - rect.top}px`;
+      }
     }
 
     _savePosition() {
@@ -334,12 +336,10 @@
         if (!raw) return;
         const pos = JSON.parse(raw);
         if (typeof pos.left === "number" && typeof pos.top === "number") {
-          const maxLeft = Math.max(0, window.innerWidth - 130);
-          const maxTop = Math.max(0, window.innerHeight - 150);
           this.host.style.right = "auto";
           this.host.style.bottom = "auto";
-          this.host.style.left = `${Math.max(0, Math.min(maxLeft, pos.left))}px`;
-          this.host.style.top = `${Math.max(0, Math.min(maxTop, pos.top))}px`;
+          this.host.style.left = `${pos.left}px`;
+          this.host.style.top = `${pos.top}px`;
         }
       } catch {}
     }
@@ -482,13 +482,9 @@
           this.animator.setDragging(true, vx);
         }
 
-        const maxLeft = Math.max(0, window.innerWidth - 110);
-        const maxTop = Math.max(0, window.innerHeight - 120);
-        const nextLeft = Math.max(0, Math.min(maxLeft, startLeft + dx));
-        const nextTop = Math.max(0, Math.min(maxTop, startTop + dy));
-        this.host.style.left = `${nextLeft}px`;
-        this.host.style.top = `${nextTop}px`;
-        this._updateSideOrientation();
+        this.host.style.left = `${startLeft + dx}px`;
+        this.host.style.top = `${startTop + dy}px`;
+        this._clampAndOrient();
       });
 
       const stopDrag = () => {
@@ -523,74 +519,86 @@
             transform-origin: bottom left;
           }
 
-          /* 清透磨砂气泡 */
+          /* 透明弹幕风文字（无底框，深色描边保证亮暗画面都清晰） */
           .ac-bubble {
-            max-width: 248px;
-            min-width: 78px;
-            background: rgba(255, 255, 255, 0.94);
-            color: #252638;
-            border: 1.5px solid rgba(164, 180, 255, 0.55);
-            border-radius: 18px 18px 5px 18px;
-            padding: 9px 14px;
-            margin-bottom: 6px;
-            font-size: 13.5px;
-            font-weight: 500;
-            line-height: 1.5;
-            box-shadow: 0 10px 28px rgba(32, 42, 92, 0.18);
-            backdrop-filter: blur(12px);
+            max-width: 280px;
+            min-width: 60px;
+            background: transparent;
+            color: #ffffff;
+            border: none;
+            border-radius: 0;
+            padding: 4px 6px;
+            margin-bottom: 4px;
+            font-size: 15px;
+            font-weight: 700;
+            line-height: 1.45;
+            letter-spacing: 0.3px;
+            text-align: right;
+            text-shadow:
+              0 1px 2px rgba(0, 0, 0, 0.96),
+              0 0 6px rgba(0, 0, 0, 0.85),
+              1px 0 1px rgba(0, 0, 0, 0.92),
+              -1px 0 1px rgba(0, 0, 0, 0.92),
+              0 -1px 1px rgba(0, 0, 0, 0.92);
+            box-shadow: none;
+            backdrop-filter: none;
             opacity: 0;
-            transform: translateY(8px) scale(0.94);
+            transform: translateY(6px);
             pointer-events: none;
-            transition: opacity 0.22s ease, transform 0.22s cubic-bezier(0.22, 1, 0.36, 1), border-color 0.25s ease;
+            transition: opacity 0.22s ease, transform 0.22s cubic-bezier(0.22, 1, 0.36, 1);
           }
           .ac-wrapper.side-left .ac-bubble {
-            border-radius: 18px 18px 18px 5px;
+            text-align: left;
           }
-          .ac-bubble[data-emotion="happy"] { border-color: rgba(255, 198, 92, 0.9); }
-          .ac-bubble[data-emotion="surprised"] { border-color: rgba(110, 186, 255, 0.9); }
-          .ac-bubble[data-emotion="speechless"] { border-color: rgba(176, 166, 224, 0.85); }
-          .ac-bubble[data-emotion="touched"] { border-color: rgba(255, 152, 188, 0.9); }
+          .ac-bubble[data-emotion="happy"] { color: #fff4c8; }
+          .ac-bubble[data-emotion="surprised"] { color: #d6f0ff; }
+          .ac-bubble[data-emotion="speechless"] { color: #e4dcff; }
+          .ac-bubble[data-emotion="touched"] { color: #ffd9e8; }
           .ac-bubble.visible {
             opacity: 1;
-            transform: translateY(0) scale(1);
-            pointer-events: auto;
+            transform: translateY(0);
           }
 
-          /* 历史对话抽屉 */
+          /* 透明弹幕风历史记录抽屉 */
           .ac-history-panel {
             display: none;
-            width: 264px;
+            width: 272px;
             max-height: 230px;
-            background: rgba(255, 255, 255, 0.94);
-            color: #262738;
-            border: 1px solid rgba(164, 180, 255, 0.4);
-            border-radius: 16px;
-            margin-bottom: 8px;
-            box-shadow: 0 12px 32px rgba(24, 32, 72, 0.2);
-            backdrop-filter: blur(12px);
+            background: transparent;
+            color: #ffffff;
+            border: none;
+            border-radius: 12px;
+            margin-bottom: 6px;
+            box-shadow: none;
             overflow: hidden;
             flex-direction: column;
+            transition: background 0.18s ease;
+          }
+          .ac-history-panel:hover {
+            background: rgba(0, 0, 0, 0.24);
           }
           .ac-history-panel.open { display: flex; }
           .ac-history-header {
             display: flex;
             align-items: center;
             justify-content: space-between;
-            padding: 8px 12px;
-            border-bottom: 1px solid rgba(30, 36, 80, 0.08);
+            padding: 5px 8px;
+            border-bottom: 1px solid rgba(255, 255, 255, 0.18);
             font-size: 12px;
-            color: #5561a8;
+            color: rgba(255, 255, 255, 0.92);
             font-weight: 700;
+            text-shadow: 0 1px 3px rgba(0, 0, 0, 0.95);
           }
           .ac-history-close {
             border: none;
             background: transparent;
-            color: #7c82a2;
+            color: rgba(255, 255, 255, 0.88);
+            text-shadow: 0 1px 3px rgba(0, 0, 0, 0.95);
             cursor: pointer;
             font-size: 13px;
           }
           .ac-history-list {
-            padding: 8px 10px;
+            padding: 6px 8px;
             overflow-y: auto;
             display: flex;
             flex-direction: column;
@@ -598,24 +606,43 @@
             max-height: 192px;
           }
           .ac-history-empty {
-            font-size: 12px;
-            color: #8b90ad;
+            font-size: 12.5px;
+            color: rgba(255, 255, 255, 0.85);
+            text-shadow: 0 1px 3px rgba(0, 0, 0, 0.95);
             text-align: center;
-            padding: 16px 6px;
+            padding: 14px 6px;
           }
           .ac-h-item {
             display: flex;
             flex-direction: column;
-            gap: 2px;
-            padding: 6px 9px;
-            border-radius: 10px;
-            background: rgba(114, 134, 224, 0.09);
+            gap: 1px;
+            padding: 2px 4px;
+            border-radius: 6px;
+            background: transparent;
           }
           .ac-h-item.user {
-            background: rgba(255, 132, 168, 0.14);
+            background: transparent;
           }
-          .ac-h-meta { font-size: 10.5px; color: #7a80a0; }
-          .ac-h-body { font-size: 12.5px; color: #24263a; line-height: 1.4; }
+          .ac-h-meta {
+            font-size: 11px;
+            color: rgba(215, 228, 255, 0.92);
+            font-weight: 600;
+            text-shadow: 0 1px 2px rgba(0, 0, 0, 0.95);
+          }
+          .ac-h-item.user .ac-h-meta {
+            color: rgba(255, 206, 224, 0.95);
+          }
+          .ac-h-body {
+            font-size: 13.5px;
+            font-weight: 700;
+            color: #ffffff;
+            line-height: 1.4;
+            text-shadow:
+              0 1px 2px rgba(0, 0, 0, 0.96),
+              0 0 5px rgba(0, 0, 0, 0.85),
+              1px 0 1px rgba(0, 0, 0, 0.9),
+              -1px 0 1px rgba(0, 0, 0, 0.9);
+          }
 
           /* 无框透明 Q 版知更鸟舞台 */
           .ac-avatar-card {
@@ -627,10 +654,12 @@
           .ac-wrapper.minimized .ac-avatar-card { display: none; }
 
           .ac-avatar-wrap {
+            --ac-avatar-size: clamp(120px, 26vmin, 176px);
             position: relative;
-            width: 146px;
-            height: 146px;
+            width: var(--ac-avatar-size);
+            height: var(--ac-avatar-size);
             cursor: grab;
+            touch-action: none;
           }
           .ac-avatar-wrap:active { cursor: grabbing; }
 
@@ -791,6 +820,7 @@
             cursor: pointer;
             padding: 2px;
             transition: transform 0.16s ease;
+            touch-action: none;
           }
           .ac-mini-ball:hover { transform: scale(1.08); }
           .ac-wrapper.minimized .ac-mini-ball { display: flex; align-items: center; justify-content: center; }
