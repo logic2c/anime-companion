@@ -36,6 +36,9 @@
       this.watchTimer = null;
       this.isBusy = false;
       this.lastSpokeAt = 0;
+      this.lastActiveVideoAt = Date.now();
+      this.isSleepy = false;
+      this.idleCheckTimer = null;
       this.recentHistory = [];
 
       this._bindRuntimeMessages();
@@ -55,6 +58,7 @@
       this.watching = true;
       this.watcher.startBackgroundSampling();
       this._restartWatchLoop();
+      this._startIdleMonitor();
       this.ui.setControlState({ watching: this.watching, listening: this.listening });
 
       if (!this.settings.llm.apiKey) {
@@ -71,6 +75,7 @@
       this.watching = false;
       this.listening = false;
       this._stopWatchLoop();
+      this._stopIdleMonitor();
       this.watcher.stopBackgroundSampling();
       this.voice.stop();
       this.ui.hide();
@@ -122,6 +127,34 @@
       if (this.watchTimer) {
         clearInterval(this.watchTimer);
         this.watchTimer = null;
+      }
+    }
+
+    _startIdleMonitor() {
+      this._stopIdleMonitor();
+      this.lastActiveVideoAt = Date.now();
+      this.isSleepy = false;
+      this.idleCheckTimer = setInterval(() => {
+        if (!this.enabled || this.isBusy) return;
+        const ctx = this.watcher.getContextInfo();
+        if (ctx.isPlaying) {
+          this.lastActiveVideoAt = Date.now();
+          if (this.isSleepy) {
+            this.isSleepy = false;
+            this.ui.setEmotion("neutral", true);
+          }
+        } else if (!this.isSleepy && Date.now() - this.lastActiveVideoAt > 45000) {
+          // 视频暂停超过 45 秒，知更鸟自动进入犯困摸鱼状态
+          this.isSleepy = true;
+          this.ui.setEmotion("sleepy", true);
+        }
+      }, 6000);
+    }
+
+    _stopIdleMonitor() {
+      if (this.idleCheckTimer) {
+        clearInterval(this.idleCheckTimer);
+        this.idleCheckTimer = null;
       }
     }
 

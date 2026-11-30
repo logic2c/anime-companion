@@ -77,6 +77,15 @@
       $("voice-mode").value === "stt_api" ? "block" : "none";
   }
 
+  const DEFAULT_ROBIN_MAP = {
+    neutral: "assets/robin/idle.png",
+    happy: "assets/robin/cheer.png",
+    surprised: "assets/robin/jump.png",
+    speechless: "assets/robin/sit.png",
+    touched: "assets/robin/sing.png",
+    thinking: "assets/robin/wave.png"
+  };
+
   function renderAvatarGrid() {
     const grid = $("avatar-grid");
     grid.innerHTML = "";
@@ -84,10 +93,11 @@
       const card = document.createElement("div");
       card.className = "avatar-item";
 
+      const defaultRel = DEFAULT_ROBIN_MAP[emo.id] || `assets/avatars/${emo.id}.svg`;
       const img = document.createElement("img");
       img.src =
         customImagesDraft[emo.id] ||
-        chrome.runtime.getURL(`assets/avatars/${emo.id}.svg`);
+        chrome.runtime.getURL(defaultRel);
       img.alt = emo.label;
 
       const label = document.createElement("div");
@@ -101,7 +111,7 @@
       fileInput.addEventListener("change", async (e) => {
         const file = e.target.files?.[0];
         if (!file) return;
-        const dataUrl = await compressAvatarImage(file, 320);
+        const dataUrl = await compressAvatarImage(file, 360);
         customImagesDraft[emo.id] = dataUrl;
         img.src = dataUrl;
       });
@@ -119,7 +129,7 @@
       resetBtn.textContent = "恢复默认";
       resetBtn.addEventListener("click", () => {
         customImagesDraft[emo.id] = "";
-        img.src = chrome.runtime.getURL(`assets/avatars/${emo.id}.svg`);
+        img.src = chrome.runtime.getURL(defaultRel);
       });
 
       btnRow.append(uploadBtn, resetBtn);

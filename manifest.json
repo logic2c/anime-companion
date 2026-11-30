@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Anime Companion - AI 看番搭子",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "在 Edge/Chrome 网页看番时，用低成本多模态 AI 与 2D 虚拟形象陪伴看番、适时吐槽与语音互动。",
   "icons": {
     "16": "assets/icon16.png",
@@ -42,6 +42,7 @@
         "src/shared/prompts.js",
         "src/content/video-watcher.js",
         "src/content/voice-input.js",
+        "src/content/sprite-animator.js",
         "src/content/avatar-ui.js",
         "src/content/content-main.js"
       ],
@@ -51,7 +52,8 @@
   "web_accessible_resources": [
     {
       "resources": [
-        "assets/avatars/*.svg"
+        "assets/avatars/*.svg",
+        "assets/robin/*.png"
       ],
       "matches": [
         "<all_urls>"
