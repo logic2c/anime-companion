@@ -1,0 +1,40 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>AI 看番搭子</title>
+  <link rel="stylesheet" href="popup.css" />
+</head>
+<body>
+  <div class="container">
+    <header class="header">
+      <div class="title-wrap">
+        <span class="logo">🐾</span>
+        <div>
+          <h1>AI 看番搭子</h1>
+          <p id="api-badge" class="badge">检测配置中...</p>
+        </div>
+      </div>
+      <button id="btn-options" class="icon-btn" title="打开完整设置">⚙️</button>
+    </header>
+
+    <main class="actions">
+      <button id="btn-toggle" class="primary-btn">唤出看番搭子</button>
+
+      <div class="sub-actions">
+        <button id="btn-watch" class="sub-btn" disabled>👁 自动看番：关</button>
+        <button id="btn-voice" class="sub-btn" disabled>🎙 语音聆听：关</button>
+      </div>
+
+      <button id="btn-peek" class="ghost-btn">✨ 立刻瞄一眼当前画面并吐槽</button>
+    </main>
+
+    <p id="hint" class="hint">在 B 站或任意动漫网页打开视频后即可使用。</p>
+  </div>
+
+  <script src="../shared/defaults.js"></script>
+  <script src="../shared/storage.js"></script>
+  <script src="popup.js"></script>
+</body>
+</html>

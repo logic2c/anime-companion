@@ -1,0 +1,339 @@
+(function (global) {
+  const AC = (global.AnimeCompanion = global.AnimeCompanion || {});
+
+  class CompanionController {
+    constructor() {
+      this.settings = null;
+      this.watcher = new AC.VideoWatcher();
+      this.ui = new AC.AvatarUI({
+        onToggleWatch: () => this.toggleWatching(),
+        onToggleVoice: () => this.toggleVoice(),
+        onPeekNow: () => this.triggerWatchTick(true),
+        onUserText: (text) => this.handleUserMessage(text),
+        onHide: () => this.deactivate()
+      });
+      this.voice = new AC.VoiceInputController({
+        onTranscript: (text) => this.handleUserMessage(text),
+        onStatusChange: (state, label) => {
+          const level =
+            state === "error"
+              ? "error"
+              : state === "listening" || state === "recording"
+              ? "active"
+              : "normal";
+          this.ui.setStatus(label, level);
+        },
+        onError: (msg) => {
+          this.ui.showSpeech(msg, "speechless", { durationMs: 6000 });
+          this.listening = false;
+          this.ui.setControlState({ listening: false });
+        }
+      });
+
+      this.enabled = false;
+      this.watching = false;
+      this.listening = false;
+      this.watchTimer = null;
+      this.isBusy = false;
+      this.lastSpokeAt = 0;
+      this.recentHistory = [];
+
+      this._bindRuntimeMessages();
+      AC.onSettingsChanged((next) => {
+        this.settings = next;
+        this.ui.updateSettings(next);
+        if (this.watching) {
+          this._restartWatchLoop();
+        }
+      });
+    }
+
+    async activate() {
+      this.settings = await AC.getSettings();
+      this.ui.mount(this.settings);
+      this.enabled = true;
+      this.watching = true;
+      this._restartWatchLoop();
+      this.ui.setControlState({ watching: this.watching, listening: this.listening });
+
+      if (!this.settings.llm.apiKey) {
+        this.ui.showSpeech("还没填 API Key 哦，点插件图标打开设置页填一下就能一起看番啦！", "thinking");
+        this.ui.setStatus("请先配置 API", "error");
+      } else {
+        this.ui.showSpeech("我来啦！点播放我就陪你一起看番～", "happy", { durationMs: 4500 });
+        this.ui.setStatus("看番陪伴中", "active");
+      }
+    }
+
+    deactivate() {
+      this.enabled = false;
+      this.watching = false;
+      this.listening = false;
+      this._stopWatchLoop();
+      this.voice.stop();
+      this.ui.hide();
+    }
+
+    toggleWatching() {
+      if (!this.enabled) return;
+      this.watching = !this.watching;
+      if (this.watching) {
+        this._restartWatchLoop();
+        this.ui.setStatus("看番陪伴中", "active");
+      } else {
+        this._stopWatchLoop();
+        this.ui.setStatus("自动看番已暂停", "normal");
+      }
+      this.ui.setControlState({ watching: this.watching });
+    }
+
+    async toggleVoice() {
+      if (!this.enabled) return;
+      if (this.listening) {
+        this.listening = false;
+        this.voice.stop();
+        this.ui.setControlState({ listening: false });
+        this.ui.setStatus(this.watching ? "看番陪伴中" : "待命中", this.watching ? "active" : "normal");
+      } else {
+        this.settings = await AC.getSettings();
+        this.listening = true;
+        this.ui.setControlState({ listening: true });
+        await this.voice.start(this.settings.voice);
+      }
+    }
+
+    _restartWatchLoop() {
+      this._stopWatchLoop();
+      const intervalSec = Math.max(
+        10,
+        Number(this.settings?.prompt?.watchIntervalSec) || 25
+      );
+      this.watchTimer = setInterval(() => {
+        this.triggerWatchTick(false);
+      }, intervalSec * 1000);
+    }
+
+    _stopWatchLoop() {
+      if (this.watchTimer) {
+        clearInterval(this.watchTimer);
+        this.watchTimer = null;
+      }
+    }
+
+    async triggerWatchTick(force = false) {
+      if (!this.enabled || this.isBusy) return;
+      if (!this.settings) this.settings = await AC.getSettings();
+      if (!this.settings.llm.apiKey) {
+        if (force) {
+          this.ui.showSpeech("还没有填写 API Key，请先去设置页填好哦。", "thinking");
+        }
+        return;
+      }
+
+      const ctx = this.watcher.getContextInfo();
+      if (!force && (!ctx.hasVideo || !ctx.isPlaying)) {
+        return;
+      }
+
+      const cooldownMs =
+        Math.max(10, Number(this.settings?.prompt?.cooldownSec) || 45) * 1000;
+      if (!force && Date.now() - this.lastSpokeAt < cooldownMs) {
+        return;
+      }
+
+      this.isBusy = true;
+      if (force) {
+        this.ui.setEmotion("thinking", false);
+        this.ui.setStatus("瞄一眼画面...", "active");
+      }
+
+      try {
+        const frame = await this.watcher.captureFrame({ maxWidth: 512, quality: 0.65 });
+        if (!frame.dataUrl) {
+          if (force) this.ui.showSpeech("没截到画面呢，换个视频页面试试？", "speechless");
+          return;
+        }
+        // 非强制巡检时，如果画面几乎静止则直接跳过，省 API 费用
+        if (!force && frame.diffScore < 0.02) {
+          return;
+        }
+
+        const systemPrompt = AC.buildSystemPrompt(this.settings, "watch");
+        const userText = AC.buildUserTurnText({
+          triggerType: "watch",
+          pageTitle: ctx.pageTitle,
+          videoTimeText: ctx.videoTimeText,
+          recentHistory: this.recentHistory
+        });
+
+        const resp = await chrome.runtime.sendMessage({
+          type: "LLM_CHAT",
+          payload: {
+            llm: this.settings.llm,
+            systemPrompt,
+            userText,
+            imageDataUrl: frame.dataUrl
+          }
+        });
+
+        if (!resp || !resp.ok) {
+          if (force) {
+            this.ui.showSpeech(`接口出错：${resp?.error || "未知错误"}`, "speechless");
+          }
+          return;
+        }
+
+        const parsed = AC.parseCompanionResponse(resp.rawText, "watch");
+        if (parsed.speak && parsed.text) {
+          this.lastSpokeAt = Date.now();
+          this._pushHistory("assistant", parsed.text);
+          this.ui.showSpeech(parsed.text, parsed.emotion);
+        } else if (force) {
+          this.ui.showSpeech("这会儿画面挺平稳的，先专心看吧～", "neutral", { durationMs: 3500 });
+        }
+      } catch (err) {
+        if (force) {
+          this.ui.showSpeech(`出错了：${err.message}`, "speechless");
+        }
+      } finally {
+        this.isBusy = false;
+        this.ui.setStatus(
+          this.listening ? "正在聆听..." : this.watching ? "看番陪伴中" : "待命中",
+          this.watching || this.listening ? "active" : "normal"
+        );
+      }
+    }
+
+    async handleUserMessage(text) {
+      const cleanText = (text || "").trim();
+      if (!cleanText || !this.enabled) return;
+      if (!this.settings) this.settings = await AC.getSettings();
+      if (!this.settings.llm.apiKey) {
+        this.ui.showSpeech("请先在设置页填写 API Key 再聊天哦。", "thinking");
+        return;
+      }
+
+      this.isBusy = true;
+      this.ui.setEmotion("thinking", true);
+      this.ui.setStatus("思考回复中...", "active");
+      this._pushHistory("user", cleanText);
+
+      try {
+        const ctx = this.watcher.getContextInfo();
+        const frame = await this.watcher.captureFrame({ maxWidth: 512, quality: 0.65 });
+        const systemPrompt = AC.buildSystemPrompt(this.settings, "user");
+        const userText = AC.buildUserTurnText({
+          triggerType: "user",
+          userMessage: cleanText,
+          pageTitle: ctx.pageTitle,
+          videoTimeText: ctx.videoTimeText,
+          recentHistory: this.recentHistory.slice(0, -1)
+        });
+
+        const resp = await chrome.runtime.sendMessage({
+          type: "LLM_CHAT",
+          payload: {
+            llm: this.settings.llm,
+            systemPrompt,
+            userText,
+            imageDataUrl: frame.dataUrl
+          }
+        });
+
+        if (!resp || !resp.ok) {
+          this.ui.showSpeech(`回复失败：${resp?.error || "接口异常"}`, "speechless");
+          return;
+        }
+
+        const parsed = AC.parseCompanionResponse(resp.rawText, "user");
+        const replyText = parsed.text || "嗯嗯，我在听呢！";
+        this.lastSpokeAt = Date.now();
+        this._pushHistory("assistant", replyText);
+        this.ui.showSpeech(replyText, parsed.emotion);
+      } catch (err) {
+        this.ui.showSpeech(`出错了：${err.message}`, "speechless");
+      } finally {
+        this.isBusy = false;
+        this.ui.setStatus(
+          this.listening ? "正在聆听..." : this.watching ? "看番陪伴中" : "待命中",
+          this.watching || this.listening ? "active" : "normal"
+        );
+      }
+    }
+
+    _pushHistory(role, text) {
+      this.recentHistory.push({ role, text, ts: Date.now() });
+      if (this.recentHistory.length > 10) {
+        this.recentHistory = this.recentHistory.slice(-10);
+      }
+    }
+
+    _bindRuntimeMessages() {
+      chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
+        if (!msg || !msg.type) return false;
+
+        if (msg.type === "AC_GET_STATE") {
+          sendResponse({
+            enabled: this.enabled,
+            watching: this.watching,
+            listening: this.listening
+          });
+          return false;
+        }
+
+        if (msg.type === "AC_TOGGLE_COMPANION") {
+          if (this.enabled) {
+            this.deactivate();
+            sendResponse({ enabled: false, watching: false, listening: false });
+          } else {
+            this.activate().then(() => {
+              sendResponse({
+                enabled: this.enabled,
+                watching: this.watching,
+                listening: this.listening
+              });
+            });
+            return true;
+          }
+        }
+
+        if (msg.type === "AC_TOGGLE_WATCH") {
+          this.toggleWatching();
+          sendResponse({
+            enabled: this.enabled,
+            watching: this.watching,
+            listening: this.listening
+          });
+          return false;
+        }
+
+        if (msg.type === "AC_TOGGLE_VOICE") {
+          this.toggleVoice().then(() => {
+            sendResponse({
+              enabled: this.enabled,
+              watching: this.watching,
+              listening: this.listening
+            });
+          });
+          return true;
+        }
+
+        if (msg.type === "AC_PEEK_NOW") {
+          if (!this.enabled) {
+            this.activate().then(() => this.triggerWatchTick(true));
+          } else {
+            this.triggerWatchTick(true);
+          }
+          sendResponse({ ok: true });
+          return false;
+        }
+
+        return false;
+      });
+    }
+  }
+
+  if (!window.__animeCompanionController) {
+    window.__animeCompanionController = new CompanionController();
+  }
+})(typeof globalThis !== "undefined" ? globalThis : this);

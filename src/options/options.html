@@ -1,0 +1,191 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>AI 看番搭子 · 设置中心</title>
+  <link rel="stylesheet" href="options.css" />
+</head>
+<body>
+  <div class="page">
+    <header class="top-bar">
+      <div>
+        <h1>🐾 AI 看番搭子 · 设置中心</h1>
+        <p class="subtitle">自由配置任意多模态 API、角色人设、防话痨行为规则与 2D 立绘</p>
+      </div>
+      <div class="top-actions">
+        <span id="save-toast" class="toast"></span>
+        <button id="btn-save" class="btn primary">保存全部设置</button>
+      </div>
+    </header>
+
+    <!-- 1. 多模态大模型 API -->
+    <section class="card">
+      <h2>1. 多模态大模型 API（支持任意兼容接口）</h2>
+      <p class="desc">推荐免费或极低价视觉模型。点击下方模板可一键填入接口地址，只需补充你自己的 API Key：</p>
+      <div class="preset-row">
+        <button class="chip" data-llm-preset="zhipu">智谱 GLM-4V-Flash（国内免费）</button>
+        <button class="chip" data-llm-preset="gemini">Gemini 2.5 Flash（AI Studio 免费层）</button>
+        <button class="chip" data-llm-preset="siliconflow">硅基流动 Qwen2.5-VL（低价直连）</button>
+        <button class="chip" data-llm-preset="openai">OpenAI / 自建中转</button>
+      </div>
+
+      <div class="grid-2">
+        <label class="field">
+          <span>接口协议格式</span>
+          <select id="llm-provider">
+            <option value="openai">OpenAI 兼容格式（绝大多数平台/中转通用）</option>
+            <option value="gemini">Google Gemini 原生格式</option>
+          </select>
+        </label>
+        <label class="field">
+          <span>模型名称（Model）</span>
+          <input id="llm-model" type="text" placeholder="例如 glm-4v-flash / gemini-2.5-flash" />
+        </label>
+      </div>
+
+      <label class="field">
+        <span>API Base URL</span>
+        <input id="llm-base-url" type="text" placeholder="https://open.bigmodel.cn/api/paas/v4" />
+      </label>
+
+      <label class="field">
+        <span>API Key（仅保存在本机浏览器扩展存储中）</span>
+        <input id="llm-api-key" type="password" placeholder="填入你的 API Key" />
+      </label>
+
+      <div class="grid-2">
+        <label class="field">
+          <span>最大输出 Token（防写小作文物理上限）</span>
+          <input id="llm-max-tokens" type="number" min="50" max="400" step="10" />
+        </label>
+        <label class="field">
+          <span>创造性（Temperature）</span>
+          <input id="llm-temperature" type="number" min="0" max="1.5" step="0.05" />
+        </label>
+      </div>
+
+      <div class="row-actions">
+        <button id="btn-test-llm" class="btn secondary">测试 API 连通性</button>
+        <span id="test-result" class="inline-msg"></span>
+      </div>
+    </section>
+
+    <!-- 2. 人设与分层 Prompt 控制 -->
+    <section class="card">
+      <h2>2. 角色人设与看番行为控制（分层 Prompt）</h2>
+
+      <div class="grid-2">
+        <label class="field">
+          <span>快速套用人设模板</span>
+          <select id="persona-preset"></select>
+        </label>
+        <label class="field">
+          <span>话痨程度</span>
+          <select id="prompt-chattiness">
+            <option value="quiet">高冷少话（只在高能/神反转开口）</option>
+            <option value="normal">适中自然（推荐）</option>
+            <option value="lively">活泼话痨（互动更频繁）</option>
+          </select>
+        </label>
+      </div>
+
+      <label class="field">
+        <span>角色人设 Prompt（自由编写：性格、口癖、称呼等）</span>
+        <textarea id="persona-prompt" rows="4"></textarea>
+      </label>
+
+      <div class="grid-2">
+        <label class="field">
+          <span>自动抽帧观察间隔（秒，越大越省钱）</span>
+          <input id="watch-interval" type="number" min="10" max="120" step="5" />
+        </label>
+        <label class="field">
+          <span>主动发言冷却时间（秒，防刷屏）</span>
+          <input id="cooldown-sec" type="number" min="10" max="300" step="5" />
+        </label>
+      </div>
+
+      <details class="advanced-box">
+        <summary>高级：查看/微调底层看番行为约束 Prompt（防小作文、口语短句、沉默规则）</summary>
+        <p class="desc">此层与上方人设解耦，专门控制 AI 说短句、不复述画面、不剧透。</p>
+        <textarea id="behavior-rules" rows="6"></textarea>
+        <div class="row-actions">
+          <button id="btn-reset-rules" class="btn ghost" type="button">恢复默认行为规范</button>
+        </div>
+      </details>
+    </section>
+
+    <!-- 3. 语音输入设置 -->
+    <section class="card">
+      <h2>3. 语音输入设置（听懂你说话）</h2>
+      <div class="grid-2">
+        <label class="field">
+          <span>识别模式</span>
+          <select id="voice-mode">
+            <option value="webspeech">浏览器原生 Web Speech API（免费，需外网连通）</option>
+            <option value="stt_api">轻量 VAD + STT 接口（国内直连稳定，推荐）</option>
+          </select>
+        </label>
+        <label class="field">
+          <span>语言</span>
+          <input id="voice-lang" type="text" placeholder="zh-CN" />
+        </label>
+      </div>
+
+      <div id="stt-config-group">
+        <div class="grid-2">
+          <label class="field">
+            <span>STT API Base URL（OpenAI 兼容）</span>
+            <input id="stt-base-url" type="text" placeholder="https://api.siliconflow.cn/v1" />
+          </label>
+          <label class="field">
+            <span>STT 模型名称</span>
+            <input id="stt-model" type="text" placeholder="FunAudioLLM/SenseVoiceSmall" />
+          </label>
+        </div>
+        <label class="field">
+          <span>STT API Key</span>
+          <input id="stt-api-key" type="password" placeholder="填入语音识别 API Key" />
+        </label>
+        <div class="grid-2">
+          <label class="field">
+            <span>人声触发音量阈值（0.01~0.1，环境吵可调大）</span>
+            <input id="vad-threshold" type="number" min="0.005" max="0.2" step="0.005" />
+          </label>
+          <label class="field">
+            <span>停顿判停时长（毫秒）</span>
+            <input id="vad-silence" type="number" min="400" max="3000" step="100" />
+          </label>
+        </div>
+      </div>
+    </section>
+
+    <!-- 4. 2D 虚拟形象外观 -->
+    <section class="card">
+      <h2>4. 2D 虚拟形象与自定义表情立绘</h2>
+      <div class="grid-3">
+        <label class="field">
+          <span>搭子昵称</span>
+          <input id="avatar-name" type="text" placeholder="番搭子" />
+        </label>
+        <label class="field">
+          <span>显示缩放比例（0.6~1.5）</span>
+          <input id="avatar-scale" type="number" min="0.6" max="1.5" step="0.1" />
+        </label>
+        <label class="field">
+          <span>气泡停留时长（毫秒）</span>
+          <input id="bubble-duration" type="number" min="3000" max="20000" step="500" />
+        </label>
+      </div>
+
+      <p class="desc">你可以为 6 种情绪上传自己的 PNG/JPG/WebP 立绘（留空则使用内置猫耳小搭子）：</p>
+      <div id="avatar-grid" class="avatar-grid"></div>
+    </section>
+  </div>
+
+  <script src="../shared/defaults.js"></script>
+  <script src="../shared/storage.js"></script>
+  <script src="options.js"></script>
+</body>
+</html>

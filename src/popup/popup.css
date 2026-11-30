@@ -1,0 +1,143 @@
+* {
+  box-sizing: border-box;
+  margin: 0;
+  padding: 0;
+  font-family: "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+}
+
+body {
+  width: 290px;
+  background: #171722;
+  color: #f3f3fa;
+}
+
+.container {
+  padding: 14px;
+}
+
+.header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 14px;
+}
+
+.title-wrap {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.logo {
+  font-size: 24px;
+}
+
+h1 {
+  font-size: 15px;
+  font-weight: 700;
+}
+
+.badge {
+  font-size: 11px;
+  color: #a9a9c2;
+  margin-top: 2px;
+}
+
+.badge.ok {
+  color: #8ce99a;
+}
+
+.badge.warn {
+  color: #ffd43b;
+}
+
+.icon-btn {
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  background: rgba(255, 255, 255, 0.06);
+  color: #fff;
+  width: 32px;
+  height: 32px;
+  border-radius: 10px;
+  cursor: pointer;
+  font-size: 15px;
+}
+
+.icon-btn:hover {
+  background: rgba(255, 255, 255, 0.14);
+}
+
+.actions {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.primary-btn {
+  width: 100%;
+  border: none;
+  border-radius: 12px;
+  padding: 10px 14px;
+  background: linear-gradient(135deg, #ff758f, #ff8fab);
+  color: #fff;
+  font-size: 14px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: transform 0.12s ease, opacity 0.15s ease;
+}
+
+.primary-btn:hover {
+  opacity: 0.94;
+}
+
+.primary-btn.active {
+  background: #36364d;
+  border: 1px solid rgba(255, 117, 143, 0.6);
+}
+
+.sub-actions {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+}
+
+.sub-btn {
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  background: rgba(255, 255, 255, 0.05);
+  color: #e8e8f2;
+  border-radius: 10px;
+  padding: 8px 6px;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.sub-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.sub-btn.on {
+  border-color: #ff758f;
+  background: rgba(255, 117, 143, 0.2);
+  color: #fff;
+}
+
+.ghost-btn {
+  border: 1px dashed rgba(255, 166, 198, 0.45);
+  background: transparent;
+  color: #ffc2d4;
+  border-radius: 10px;
+  padding: 8px 10px;
+  font-size: 12.5px;
+  cursor: pointer;
+}
+
+.ghost-btn:hover {
+  background: rgba(255, 117, 143, 0.1);
+}
+
+.hint {
+  margin-top: 10px;
+  font-size: 11.5px;
+  color: #9e9eb8;
+  line-height: 1.45;
+}

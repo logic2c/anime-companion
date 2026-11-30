@@ -1,0 +1,31 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 220">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#f0f7ff"/>
+      <stop offset="100%" stop-color="#d7ebff"/>
+    </linearGradient>
+    <linearGradient id="hair" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#3b3554"/>
+      <stop offset="100%" stop-color="#242038"/>
+    </linearGradient>
+  </defs>
+  <rect x="10" y="14" width="180" height="196" rx="36" fill="url(#bg)" stroke="#90caf9" stroke-width="4"/>
+  <polygon points="48,68 34,20 82,48" fill="url(#hair)"/>
+  <polygon points="52,60 44,32 72,49" fill="#ffadc6"/>
+  <polygon points="152,68 166,20 118,48" fill="url(#hair)"/>
+  <polygon points="148,60 156,32 128,49" fill="#ffadc6"/>
+  <path d="M40 120 Q40 44 100 44 Q160 44 160 120 L166 184 Q100 198 34 184 Z" fill="url(#hair)"/>
+  <path d="M62 178 Q100 162 138 178 L146 206 L54 206 Z" fill="#ff8fab"/>
+  <path d="M84 176 L100 192 L116 176" fill="#fff"/>
+  <ellipse cx="100" cy="116" rx="48" ry="44" fill="#fff2eb"/>
+  <path d="M52 104 Q68 62 100 66 Q132 62 148 104 Q130 84 116 98 Q102 78 86 98 Q70 84 52 104 Z" fill="url(#hair)"/>
+  <!-- 瞪大圆眼 -->
+  <circle cx="78" cy="115" r="11" fill="#fff" stroke="#2a2438" stroke-width="3"/>
+  <circle cx="78" cy="115" r="5" fill="#2a2438"/>
+  <circle cx="122" cy="115" r="11" fill="#fff" stroke="#2a2438" stroke-width="3"/>
+  <circle cx="122" cy="115" r="5" fill="#2a2438"/>
+  <!-- 惊讶 O 型嘴 -->
+  <ellipse cx="100" cy="140" rx="8" ry="10" fill="#ff758f" stroke="#c95b70" stroke-width="2.5"/>
+  <!-- 感叹号 -->
+  <text x="164" y="64" font-size="30" font-weight="bold" fill="#ef476f">!</text>
+</svg>
