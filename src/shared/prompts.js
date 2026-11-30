@@ -64,34 +64,58 @@
   }
 
   /**
-   * 组装本次请求的动态上下文文本（配合视频截帧一起发送）
+   * 组装本次请求的动态上下文文本（配合视频截帧/连环画一起发送）
    */
   function buildUserTurnText(context) {
     const {
       triggerType = "watch", // "watch" | "user"
       userMessage = "",
       pageTitle = "",
+      pageDescription = "",
       videoTimeText = "",
+      frameCount = 1,
+      recentSubtitles = [],
+      recentDanmaku = [],
       recentHistory = []
     } = context || {};
 
     const lines = [];
-    if (pageTitle) lines.push(`当前页面/番剧：${pageTitle}`);
-    if (videoTimeText) lines.push(`当前播放进度：${videoTimeText}`);
+    if (pageTitle) lines.push(`当前视频/番剧：${pageTitle}`);
+    if (pageDescription) lines.push(`简介参考：${pageDescription}`);
+    if (videoTimeText) lines.push(`当前进度：${videoTimeText}`);
+
+    if (frameCount > 1) {
+      lines.push(
+        `附图说明：这是一张按时间从左到右排列的 ${frameCount} 格连续画面（#1 最早，#${frameCount} 是此刻最新画面），请注意动作和表情变化，以及画面底部的字幕文字。`
+      );
+    } else {
+      lines.push("附图说明：这是此刻正在播放的视频画面，请注意人物表情、动作以及画面底部可能出现的字幕文字。");
+    }
+
+    if (recentSubtitles.length > 0) {
+      lines.push(`刚捕获的网页字幕台词：${recentSubtitles.slice(-4).join(" / ")}`);
+    }
+
+    if (recentDanmaku.length > 0) {
+      lines.push(`当前飘过的弹幕氛围：${recentDanmaku.slice(-6).join(" | ")}`);
+    }
 
     if (recentHistory.length > 0) {
-      lines.push("最近刚聊过的几句（避免重复吐槽相同内容）：");
+      lines.push("最近刚聊过的几句（避免重复吐槽同一件事）：");
       recentHistory.slice(-6).forEach((item) => {
         const who = item.role === "user" ? "用户" : "你";
-        lines.push(`- ${who}：${item.text}`);
+        const tag = item.videoTime ? `[${item.videoTime}] ` : "";
+        lines.push(`- ${tag}${who}：${item.text}`);
       });
     }
 
     if (triggerType === "user") {
       lines.push(`用户刚刚对你说：“${userMessage}”`);
-      lines.push("请结合附带的当前动画画面，用简短口语回应用户。");
+      lines.push("请结合附图、字幕/弹幕上下文，用像真人朋友一样的简短口语直接回应用户。");
     } else {
-      lines.push("这是当前正在播放的动画画面。请判断是否值得随口吐槽或感叹一句；如果平淡就保持沉默。");
+      lines.push(
+        "请看附图和上下文：如果这几秒有明显笑点、槽点、反转、高能或情绪点，抓一个具体细节随口说一句超短的话；如果只是普通平淡画面，务必返回 speak: false 保持沉默。"
+      );
     }
 
     return lines.join("\n");

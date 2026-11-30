@@ -53,6 +53,7 @@
       this.ui.mount(this.settings);
       this.enabled = true;
       this.watching = true;
+      this.watcher.startBackgroundSampling();
       this._restartWatchLoop();
       this.ui.setControlState({ watching: this.watching, listening: this.listening });
 
@@ -60,7 +61,7 @@
         this.ui.showSpeech("还没填 API Key 哦，点插件图标打开设置页填一下就能一起看番啦！", "thinking");
         this.ui.setStatus("请先配置 API", "error");
       } else {
-        this.ui.showSpeech("我来啦！点播放我就陪你一起看番～", "happy", { durationMs: 4500 });
+        this.ui.showSpeech("就位啦，直接播放我就陪你一起看～", "happy", { durationMs: 4200 });
         this.ui.setStatus("看番陪伴中", "active");
       }
     }
@@ -70,6 +71,7 @@
       this.watching = false;
       this.listening = false;
       this._stopWatchLoop();
+      this.watcher.stopBackgroundSampling();
       this.voice.stop();
       this.ui.hide();
     }
@@ -93,7 +95,10 @@
         this.listening = false;
         this.voice.stop();
         this.ui.setControlState({ listening: false });
-        this.ui.setStatus(this.watching ? "看番陪伴中" : "待命中", this.watching ? "active" : "normal");
+        this.ui.setStatus(
+          this.watching ? "看番陪伴中" : "待命中",
+          this.watching ? "active" : "normal"
+        );
       } else {
         this.settings = await AC.getSettings();
         this.listening = true;
@@ -148,12 +153,15 @@
       }
 
       try {
-        const frame = await this.watcher.captureFrame({ maxWidth: 512, quality: 0.65 });
+        const frame = await this.watcher.captureFrame({
+          storyboard: true,
+          maxWidth: 768,
+          quality: 0.78
+        });
         if (!frame.dataUrl) {
           if (force) this.ui.showSpeech("没截到画面呢，换个视频页面试试？", "speechless");
           return;
         }
-        // 非强制巡检时，如果画面几乎静止则直接跳过，省 API 费用
         if (!force && frame.diffScore < 0.02) {
           return;
         }
@@ -162,7 +170,11 @@
         const userText = AC.buildUserTurnText({
           triggerType: "watch",
           pageTitle: ctx.pageTitle,
+          pageDescription: ctx.pageDescription,
           videoTimeText: ctx.videoTimeText,
+          frameCount: frame.frameCount || 1,
+          recentSubtitles: ctx.recentSubtitles,
+          recentDanmaku: ctx.recentDanmaku,
           recentHistory: this.recentHistory
         });
 
@@ -186,7 +198,7 @@
         const parsed = AC.parseCompanionResponse(resp.rawText, "watch");
         if (parsed.speak && parsed.text) {
           this.lastSpokeAt = Date.now();
-          this._pushHistory("assistant", parsed.text);
+          this._pushHistory("assistant", parsed.text, ctx.videoTimeText);
           this.ui.showSpeech(parsed.text, parsed.emotion);
         } else if (force) {
           this.ui.showSpeech("这会儿画面挺平稳的，先专心看吧～", "neutral", { durationMs: 3500 });
@@ -213,20 +225,28 @@
         return;
       }
 
+      const ctx = this.watcher.getContextInfo();
       this.isBusy = true;
       this.ui.setEmotion("thinking", true);
       this.ui.setStatus("思考回复中...", "active");
-      this._pushHistory("user", cleanText);
+      this._pushHistory("user", cleanText, ctx.videoTimeText);
 
       try {
-        const ctx = this.watcher.getContextInfo();
-        const frame = await this.watcher.captureFrame({ maxWidth: 512, quality: 0.65 });
+        const frame = await this.watcher.captureFrame({
+          storyboard: true,
+          maxWidth: 768,
+          quality: 0.78
+        });
         const systemPrompt = AC.buildSystemPrompt(this.settings, "user");
         const userText = AC.buildUserTurnText({
           triggerType: "user",
           userMessage: cleanText,
           pageTitle: ctx.pageTitle,
+          pageDescription: ctx.pageDescription,
           videoTimeText: ctx.videoTimeText,
+          frameCount: frame.frameCount || 1,
+          recentSubtitles: ctx.recentSubtitles,
+          recentDanmaku: ctx.recentDanmaku,
           recentHistory: this.recentHistory.slice(0, -1)
         });
 
@@ -248,7 +268,7 @@
         const parsed = AC.parseCompanionResponse(resp.rawText, "user");
         const replyText = parsed.text || "嗯嗯，我在听呢！";
         this.lastSpokeAt = Date.now();
-        this._pushHistory("assistant", replyText);
+        this._pushHistory("assistant", replyText, ctx.videoTimeText);
         this.ui.showSpeech(replyText, parsed.emotion);
       } catch (err) {
         this.ui.showSpeech(`出错了：${err.message}`, "speechless");
@@ -261,11 +281,12 @@
       }
     }
 
-    _pushHistory(role, text) {
-      this.recentHistory.push({ role, text, ts: Date.now() });
+    _pushHistory(role, text, videoTime = "") {
+      this.recentHistory.push({ role, text, videoTime, ts: Date.now() });
       if (this.recentHistory.length > 10) {
         this.recentHistory = this.recentHistory.slice(-10);
       }
+      this.ui.appendHistory(role, text, videoTime);
     }
 
     _bindRuntimeMessages() {
