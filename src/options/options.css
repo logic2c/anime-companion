@@ -95,6 +95,48 @@ body {
   background: rgba(255, 117, 143, 0.22);
 }
 
+.chip-highlight {
+  border-color: rgba(116, 192, 252, 0.6);
+  background: rgba(77, 171, 247, 0.16);
+  color: #d0ebff;
+  font-weight: 600;
+}
+
+.chip-highlight:hover {
+  background: rgba(77, 171, 247, 0.28);
+}
+
+.oauth-box {
+  background: rgba(77, 171, 247, 0.08);
+  border: 1px solid rgba(116, 192, 252, 0.32);
+  border-radius: 12px;
+  padding: 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.oauth-status-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.oauth-title {
+  font-size: 13.5px;
+  font-weight: 700;
+  color: #d0ebff;
+  margin-bottom: 3px;
+}
+
+.oauth-btns {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
 .grid-2 {
   display: grid;
   grid-template-columns: 1fr 1fr;

@@ -61,9 +61,9 @@
       this._startIdleMonitor();
       this.ui.setControlState({ watching: this.watching, listening: this.listening });
 
-      if (!this.settings.llm.apiKey) {
-        this.ui.showSpeech("还没填 API Key 哦，点插件图标打开设置页填一下就能一起看番啦！", "thinking");
-        this.ui.setStatus("请先配置 API", "error");
+      if (!this._isLlmReady()) {
+        this.ui.showSpeech("还没配置模型或登录 ChatGPT 哦，点插件图标打开设置页配一下就能一起看番啦！", "thinking");
+        this.ui.setStatus("请先配置模型", "error");
       } else {
         this.ui.showSpeech("就位啦，直接播放我就陪你一起看～", "happy", { durationMs: 4200 });
         this.ui.setStatus("看番陪伴中", "active");
@@ -158,12 +158,20 @@
       }
     }
 
+    _isLlmReady() {
+      if (!this.settings || !this.settings.llm) return false;
+      if (this.settings.llm.provider === "chatgpt_oauth") {
+        return Boolean(this.settings.llm.model);
+      }
+      return Boolean(this.settings.llm.apiKey);
+    }
+
     async triggerWatchTick(force = false) {
       if (!this.enabled || this.isBusy) return;
       if (!this.settings) this.settings = await AC.getSettings();
-      if (!this.settings.llm.apiKey) {
+      if (!this._isLlmReady()) {
         if (force) {
-          this.ui.showSpeech("还没有填写 API Key，请先去设置页填好哦。", "thinking");
+          this.ui.showSpeech("还没有配置 API Key 或登录 ChatGPT，请先去设置页配好哦。", "thinking");
         }
         return;
       }
@@ -253,8 +261,8 @@
       const cleanText = (text || "").trim();
       if (!cleanText || !this.enabled) return;
       if (!this.settings) this.settings = await AC.getSettings();
-      if (!this.settings.llm.apiKey) {
-        this.ui.showSpeech("请先在设置页填写 API Key 再聊天哦。", "thinking");
+      if (!this._isLlmReady()) {
+        this.ui.showSpeech("请先在设置页填写 API Key 或登录 ChatGPT 再聊天哦。", "thinking");
         return;
       }
 

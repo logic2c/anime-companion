@@ -1,8 +1,11 @@
+import { getValidChatGptAccessToken } from "./chatgpt-auth.js";
+
 /**
  * 通用多模态 LLM API 客户端
  * 支持：
- * 1. OpenAI 兼容格式（OpenAI / 智谱 GLM-4V / 硅基流动 / 通义千问 / OpenRouter / 自建中转）
- * 2. Google Gemini 原生格式（Google AI Studio 免费层 / 付费层）
+ * 1. chatgpt_oauth：OpenAI 官方「Sign in with ChatGPT」OAuth 套餐额度 + Responses API（stream: true, store: false）
+ * 2. openai：OpenAI 兼容格式（OpenAI / 智谱 GLM-4V / 硅基流动 / 通义千问 / OpenRouter / 自建中转）
+ * 3. gemini：Google Gemini 原生格式（Google AI Studio 免费层 / 付费层）
  */
 
 function stripDataUrlPrefix(dataUrl) {
@@ -28,6 +31,124 @@ function normalizeGeminiEndpoint(baseUrl, model, apiKey) {
     .replace(/\/+$/, "");
   const cleanModel = (model || "gemini-2.5-flash").replace(/^models\//, "");
   return `${cleaned}/models/${encodeURIComponent(cleanModel)}:generateContent?key=${encodeURIComponent(apiKey)}`;
+}
+
+async function parseResponsesSseStream(response) {
+  if (!response.body) {
+    const json = await response.json().catch(() => null);
+    return extractOutputTextFromResponseObj(json);
+  }
+
+  const reader = response.body.getReader();
+  const decoder = new TextDecoder("utf-8");
+  let buffer = "";
+  let deltaText = "";
+  let completedText = "";
+
+  while (true) {
+    const { value, done } = await reader.read();
+    if (done) break;
+    buffer += decoder.decode(value, { stream: true });
+
+    const lines = buffer.split(/\r?\n/);
+    buffer = lines.pop() || "";
+
+    for (const rawLine of lines) {
+      const line = rawLine.trim();
+      if (!line.startsWith("data:")) continue;
+      const payload = line.slice(5).trim();
+      if (!payload || payload === "[DONE]") continue;
+
+      let evt = null;
+      try {
+        evt = JSON.parse(payload);
+      } catch {
+        continue;
+      }
+
+      if (evt.type === "response.output_text.delta" && typeof evt.delta === "string") {
+        deltaText += evt.delta;
+      } else if (evt.type === "response.output_text.done" && typeof evt.text === "string" && !deltaText) {
+        completedText = evt.text;
+      } else if (evt.type === "response.completed" && evt.response) {
+        const extracted = extractOutputTextFromResponseObj(evt.response);
+        if (extracted) completedText = extracted;
+      } else if (evt.type === "error" || evt.type === "response.failed") {
+        const msg =
+          evt.error?.message ||
+          evt.response?.error?.message ||
+          "Responses API 流式返回失败";
+        throw new Error(msg);
+      }
+    }
+  }
+
+  return (deltaText || completedText || "").trim();
+}
+
+function extractOutputTextFromResponseObj(respObj) {
+  if (!respObj || typeof respObj !== "object") return "";
+  if (typeof respObj.output_text === "string" && respObj.output_text.trim()) {
+    return respObj.output_text.trim();
+  }
+  const output = Array.isArray(respObj.output) ? respObj.output : [];
+  const chunks = [];
+  for (const item of output) {
+    if (item?.type === "message" && Array.isArray(item.content)) {
+      for (const part of item.content) {
+        if ((part?.type === "output_text" || part?.type === "text") && typeof part.text === "string") {
+          chunks.push(part.text);
+        }
+      }
+    }
+  }
+  return chunks.join("").trim();
+}
+
+async function callChatGptResponses({ llm, systemPrompt, userText, imageDataUrl }) {
+  const accessToken = await getValidChatGptAccessToken();
+  const content = [{ type: "input_text", text: userText }];
+
+  if (imageDataUrl) {
+    content.push({
+      type: "input_image",
+      image_url: imageDataUrl
+    });
+  }
+
+  const body = {
+    model: llm.model,
+    instructions: systemPrompt,
+    store: false,
+    stream: true,
+    input: [
+      {
+        role: "user",
+        content
+      }
+    ]
+  };
+
+  if (Number(llm.maxTokens) > 0) {
+    body.max_output_tokens = Number(llm.maxTokens);
+  }
+
+  const res = await fetch("https://api.openai.com/v1/responses", {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      Accept: "text/event-stream",
+      Authorization: `Bearer ${accessToken}`
+    },
+    body: JSON.stringify(body)
+  });
+
+  if (!res.ok) {
+    const errText = await res.text().catch(() => "");
+    throw new Error(`ChatGPT Responses API 错误 (${res.status}): ${errText.slice(0, 260)}`);
+  }
+
+  return parseResponsesSseStream(res);
 }
 
 async function callOpenAiCompatible({ llm, systemPrompt, userText, imageDataUrl }) {
@@ -128,11 +249,16 @@ async function callGeminiNative({ llm, systemPrompt, userText, imageDataUrl }) {
 }
 
 export async function requestMultimodalLLM({ llm, systemPrompt, userText, imageDataUrl }) {
-  if (!llm || !llm.apiKey || !llm.apiKey.trim()) {
-    throw new Error("尚未配置 API Key，请先在插件设置页填写。");
+  if (!llm || !llm.model || !llm.model.trim()) {
+    throw new Error("尚未配置模型名称（Model），请先在插件设置页选择或填写。");
   }
-  if (!llm.model || !llm.model.trim()) {
-    throw new Error("尚未配置模型名称（Model），请先在插件设置页填写。");
+
+  if (llm.provider === "chatgpt_oauth") {
+    return callChatGptResponses({ llm, systemPrompt, userText, imageDataUrl });
+  }
+
+  if (!llm.apiKey || !llm.apiKey.trim()) {
+    throw new Error("尚未配置 API Key，请先在插件设置页填写，或改用「使用 ChatGPT 登录」。");
   }
 
   if (llm.provider === "gemini") {

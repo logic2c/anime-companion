@@ -13,7 +13,16 @@
   });
 
   const settings = await AC.getSettings();
-  if (settings.llm.apiKey) {
+  if (settings.llm.provider === "chatgpt_oauth") {
+    const authResp = await chrome.runtime.sendMessage({ type: "CHATGPT_AUTH_STATUS" }).catch(() => null);
+    if (authResp?.ok && authResp.summary?.signedIn) {
+      apiBadge.textContent = `ChatGPT 套餐 · ${settings.llm.model}`;
+      apiBadge.className = "badge ok";
+    } else {
+      apiBadge.textContent = "ChatGPT 未登录（点右上角设置）";
+      apiBadge.className = "badge warn";
+    }
+  } else if (settings.llm.apiKey) {
     apiBadge.textContent = `已配置 · ${settings.llm.model}`;
     apiBadge.className = "badge ok";
   } else {

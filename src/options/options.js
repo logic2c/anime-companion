@@ -3,6 +3,11 @@
   const $ = (id) => document.getElementById(id);
 
   const LLM_PRESETS = {
+    chatgpt_oauth: {
+      provider: "chatgpt_oauth",
+      baseUrl: "https://api.openai.com/v1",
+      model: "gpt-4o"
+    },
     zhipu: {
       provider: "openai",
       baseUrl: "https://open.bigmodel.cn/api/paas/v4",
@@ -68,8 +73,67 @@
     $("avatar-scale").value = s.avatar.scale;
     $("bubble-duration").value = s.avatar.bubbleDurationMs;
 
+    toggleProviderVisibility();
     toggleSttVisibility();
     renderAvatarGrid();
+    refreshChatGptAuthUI();
+  }
+
+  function toggleProviderVisibility() {
+    const isOAuth = $("llm-provider").value === "chatgpt_oauth";
+    $("chatgpt-oauth-panel").style.display = isOAuth ? "flex" : "none";
+    $("api-key-config-group").style.display = isOAuth ? "none" : "block";
+  }
+
+  async function refreshChatGptAuthUI() {
+    const statusEl = $("chatgpt-auth-status");
+    const resp = await chrome.runtime.sendMessage({ type: "CHATGPT_AUTH_STATUS" }).catch(() => null);
+    if (!resp || !resp.ok || !resp.summary?.signedIn) {
+      statusEl.textContent = "未登录（点击右侧按钮授权，登录时请勾选「允许使用 ChatGPT 套餐」）";
+      statusEl.style.color = "#a8a8c2";
+      return;
+    }
+    const { userEmail, userName, hasDirectScope } = resp.summary;
+    const who = userEmail || userName || "ChatGPT 账号";
+    if (hasDirectScope) {
+      statusEl.textContent = `已登录：${who}（已获得 ChatGPT 套餐额度授权 ✓）`;
+      statusEl.style.color = "#8ce99a";
+    } else {
+      statusEl.textContent = `已登录：${who}（未检测到套餐额度权限，请重新登录并勾选「允许使用 ChatGPT 套餐」）`;
+      statusEl.style.color = "#ffd43b";
+    }
+  }
+
+  async function loadChatGptModels() {
+    const selectEl = $("chatgpt-model-select");
+    const statusEl = $("chatgpt-auth-status");
+    selectEl.innerHTML = '<option value="">正在拉取账号可用模型...</option>';
+    const resp = await chrome.runtime.sendMessage({ type: "CHATGPT_LIST_MODELS" }).catch(() => null);
+    if (!resp || !resp.ok) {
+      selectEl.innerHTML = '<option value="">拉取失败，请确认已登录并授权</option>';
+      statusEl.textContent = `拉取模型失败：${resp?.error || "未知错误"}`;
+      statusEl.style.color = "#ff8787";
+      return;
+    }
+    const models = resp.models || [];
+    if (models.length === 0) {
+      selectEl.innerHTML = '<option value="">未返回可用模型列表，可直接在上方手动填写模型名</option>';
+      return;
+    }
+    selectEl.innerHTML = '<option value="">-- 请选择模型 --</option>';
+    models.forEach((m) => {
+      const opt = document.createElement("option");
+      opt.value = m.slug;
+      opt.textContent = `${m.displayName} (${m.slug})`;
+      selectEl.appendChild(opt);
+    });
+    const currentModel = $("llm-model").value.trim();
+    if (models.some((m) => m.slug === currentModel)) {
+      selectEl.value = currentModel;
+    } else if (models[0]) {
+      selectEl.value = models[0].slug;
+      $("llm-model").value = models[0].slug;
+    }
   }
 
   function toggleSttVisibility() {
@@ -204,7 +268,52 @@
       $("llm-provider").value = preset.provider;
       $("llm-base-url").value = preset.baseUrl;
       $("llm-model").value = preset.model;
+      toggleProviderVisibility();
+      if (preset.provider === "chatgpt_oauth") {
+        refreshChatGptAuthUI();
+      }
     });
+  });
+
+  $("llm-provider").addEventListener("change", () => {
+    toggleProviderVisibility();
+    if ($("llm-provider").value === "chatgpt_oauth") {
+      refreshChatGptAuthUI();
+    }
+  });
+
+  $("btn-chatgpt-signin").addEventListener("click", async () => {
+    const statusEl = $("chatgpt-auth-status");
+    statusEl.textContent = "已打开 OpenAI 官方登录页，请在浏览器新标签页中完成登录并勾选套餐权限...";
+    statusEl.style.color = "#d0ebff";
+    const resp = await chrome.runtime.sendMessage({ type: "CHATGPT_SIGN_IN" }).catch((e) => ({
+      ok: false,
+      error: e.message
+    }));
+    if (resp && resp.ok) {
+      await refreshChatGptAuthUI();
+      await loadChatGptModels();
+    } else {
+      statusEl.textContent = `登录失败：${resp?.error || "未知错误"}`;
+      statusEl.style.color = "#ff8787";
+    }
+  });
+
+  $("btn-chatgpt-models").addEventListener("click", () => {
+    loadChatGptModels();
+  });
+
+  $("btn-chatgpt-signout").addEventListener("click", async () => {
+    await chrome.runtime.sendMessage({ type: "CHATGPT_SIGN_OUT" }).catch(() => null);
+    $("chatgpt-model-select").innerHTML = '<option value="">-- 登录后点击“刷新可用模型”加载 --</option>';
+    await refreshChatGptAuthUI();
+  });
+
+  $("chatgpt-model-select").addEventListener("change", () => {
+    const slug = $("chatgpt-model-select").value;
+    if (slug) {
+      $("llm-model").value = slug;
+    }
   });
 
   personaSelect.addEventListener("change", () => {
