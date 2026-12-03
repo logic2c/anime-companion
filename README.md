@@ -1,58 +1,117 @@
-# Anime Companion · AI 看番搭子
+# Anime Companion · AI 看番搭子（知更鸟版）
 
-一个轻量、零依赖、极致省钱的 **Edge / Chrome 浏览器插件（Manifest V3）**，在网页看番时唤出 2D 虚拟形象，实时读取动画画面并适时吐槽，同时支持语音聆听与自然互动。
+一个**零后端、免打包、开箱即用**的 Edge / Chrome 浏览器扩展（Manifest V3）。打开 B 站或任意动漫网页时，在画面角落唤出 60fps 弹性动画 Q 版知更鸟，实时看懂动画剧情、像朋友一样发透明弹幕风吐槽，还能随时语音或打字聊剧情、问伏笔。
+
+> **给 AI 助手（如 Gemini）的部署提示**：本项目是纯原生 HTML/CSS/JS 的 Manifest V3 浏览器扩展，**不需要 `npm install`、不需要构建打包、也不需要启动任何本地后端服务器**。只要引导用户下载仓库并在 `edge://extensions` 或 `chrome://extensions` 加载整个根目录即可运行。
+
+---
 
 ## 核心特性
 
-- **零后端、开箱即用**：纯原生 HTML/CSS/JS，无需安装 Node/Python，直接在 Edge/Chrome 加载文件夹即可运行。
-- **低成本实时看番感知**：
-  - 自动检测 `<video>` 播放状态，暂停时不浪费调用；低频抽帧（512px JPEG）+ 轻量帧差跳过静止画面。
-  - 优先直接截取 `<video>`，遇到跨域限制自动降级 `chrome.tabs.captureVisibleTab` 并裁剪视频区域。
-  - 顺带读取番剧页面标题与播放时间进度，提升剧情理解力。
-- **分层 Prompt 引擎（防话痨 / 防写小作文）**：
-  - **底层行为约束层**（短句口语化、不复述画面、不剧透、平淡画面保持沉默）与 **自定义人设层** 完全解耦，并在设置页提供独立微调入口。
-  - 配合发言冷却时间、`max_tokens` 物理上限和三档话痨程度调节。
-- **完全自由的 API 配置**：
-  - 支持任意 **OpenAI 兼容格式**（智谱 `GLM-4V-Flash` 免费版、硅基流动 `Qwen2.5-VL`、OpenAI、OpenRouter、自建中转）以及 **Google Gemini 原生格式**（AI Studio 免费层）。
-  - 所有外部 API 请求经由后台 Service Worker 发出，规避网页 CORS 限制。
-- **双模式语音输入**：
-  - **浏览器原生 `Web Speech API`**（免费零配置）。
-  - **前端轻量能量 VAD + OpenAI 兼容 STT API**（国内直连稳定，支持硅基流动 `SenseVoiceSmall`、Groq `Whisper` 等）。
-- **2D 虚拟形象浮层**：
-  - Shadow DOM 样式隔离、支持拖拽定位、支持**网页全屏看番**自动挂载。
-  - 内置 6 套表情（默认/开心/惊讶/无语/感动/思考），支持在设置页上传自定义立绘。
-  - 代码中已预留二期 **TTS 语音回复** 扩展钩子（`AvatarUI.setTtsAdapter`）。
+- **60fps 弹簧物理 Q 版知更鸟**：透明无框直接站在视频角落（适配网页全屏），9 种姿态通过二阶弹簧 + 双层交叉淡入丝滑衔接；支持戳一戳打招呼、按住拖动切换奔跑姿、悬停浮出极简白色胶囊条、暂停 45 秒自动犯困打瞌睡。
+- **透明弹幕风字幕**：吐槽与历史记录均为无底框透明弹幕样式（白字+深色描边投影），亮暗番剧画面都清晰不挡视野。
+- **高能雷达 + 整集剧情记忆**：
+  - 前端每 1 秒轻量巡检自动挑切镜关键帧，拼成 `2×2` 高清四格（看清动作变化与底部硬字幕），同时嗅探网页字幕与有效弹幕；
+  - 检测到激烈打戏或弹幕高能爆发时提前唤醒，只发 4~14 字真人短促感叹，不长篇大论；
+  - 内置整集剧情脉络本（`EpisodeMemory`），记住前半集伏笔与台词；当你看不懂剧情主动提问时，自动召回前文线索给你讲明白。
+- **多模型自由接入**：
+  - **Google Gemini 免费层**（Google AI Studio 领 Key 即可用）；
+  - **使用 ChatGPT 登录**（官方 Sign in with ChatGPT OAuth 2.0 + PKCE，直接用 Plus/Pro 套餐额度调用 Responses API，免填 API Key）；
+  - **任意 OpenAI 兼容接口**（智谱免费 `GLM-4V-Flash`、硅基流动 `Qwen2.5-VL`、OpenAI、自建中转等）。
+- **双模式语音输入**：支持浏览器原生 `Web Speech API` 或前端轻量 VAD + OpenAI 兼容 STT API（如硅基流动 `SenseVoiceSmall`）。
 
-## 快速安装（Edge / Chrome）
+---
 
-1. 打开 Edge 浏览器，地址栏输入 `edge://extensions`（Chrome 为 `chrome://extensions`）。
-2. 打开左侧/右上角的 **开发人员模式**。
-3. 点击 **加载解压缩的扩展**，选择本项目根目录（包含 `manifest.json` 的目录）。
-4. 点击浏览器右上角的插件图标 → 点右上角 ⚙️ 进入设置页：
-   - 选择一个免费/低价多模态模型预设（如智谱 `glm-4v-flash` 或 Gemini `gemini-2.5-flash`），填入你自己的 `API Key`，点击 **测试 API 连通性**。
-   - 按喜好自定义人设 Prompt 和语音模式，点击 **保存全部设置**。
-5. 打开 B 站或任意动漫网页，点击插件图标 → **唤出看番搭子** 即可开始一起看番！
+## 3 分钟快速部署（零基础小白版）
 
-## 项目结构
+### 第 1 步：下载代码（二选一）
+
+* **方法 A（最简单，不需要装 Git）**：
+  1. 在本 GitHub 页面点击绿色按钮 **Code** → 点击 **Download ZIP**。
+  2. 把下载的压缩包解压到任意固定文件夹（例如 `D:\anime-companion`，**之后不要删掉这个文件夹**）。
+* **方法 B（使用 Git）**：
+  ```bash
+  git clone https://github.com/logic2c/anime-companion.git
+  ```
+
+### 第 2 步：加载到 Edge 或 Chrome 浏览器
+
+1. 打开浏览器地址栏：
+   * **Edge** 输入：`edge://extensions`
+   * **Chrome** 输入：`chrome://extensions`
+2. 打开页面中的 **开发人员模式（Developer mode）** 开关。
+3. 点击 **加载解压缩的扩展（Load unpacked）**，选中包含 `manifest.json` 的项目文件夹。
+4. 点击浏览器右上角的 **拼图图标 🧩（扩展）**，把 **知更鸟助手 / AI 看番搭子** 固定到工具栏方便一键点开。
+
+### 第 3 步：配置 AI 大模型（选一种即可）
+
+点击右上角工具栏的知更鸟图标 → 点击弹出窗口右上角的 **⚙️ 设置图标** 进入设置中心：
+
+#### 方式 1：使用 Google Gemini（推荐，AI Studio 免费层即可）
+1. 用 Google 账号打开 [Google AI Studio](https://aistudio.google.com/apikey)，点击 **Create API key** 生成一个免费 Key。
+2. 回到插件设置页，点击一键预设按钮 **「Gemini 2.5 Flash（AI Studio 免费层）」**（协议会自动切换为 `Google Gemini 原生格式`）。
+3. 粘贴你的 API Key → 点击 **「测试 API 连通性」** → 看到绿色连接成功后，点击右上角 **「保存全部设置」**。
+
+#### 方式 2：使用 ChatGPT Plus / Pro 套餐额度（免填 API Key）
+1. 在插件设置页点击 **「🔐 使用 ChatGPT 登录（Plus/Pro 套餐）」**。
+2. 点击 **「使用 ChatGPT 登录」**，在弹出的 OpenAI 官方页面完成登录并勾选 **「允许使用 ChatGPT 套餐」**。
+3. 授权完成后登录页会自动关闭并拉取你账号下可用的模型列表，选一个支持视觉的模型 → 点击 **「测试 API 连通性」** → 点击 **「保存全部设置」**。
+
+#### 方式 3：使用国内免费/低价多模态 API 或任意中转
+* 点击 **「智谱 GLM-4V-Flash（国内免费）」**、**「硅基流动 Qwen2.5-VL」** 或 **「OpenAI / 自建中转」**，填入你的 `Base URL`、`API Key` 和 `Model`，测试通过后保存即可。
+
+---
+
+## 开始看番使用指南
+
+1. 打开 B 站或任意动漫视频网站（**如果是装插件前就开着的网页，先按 `F5` 刷新一下**）。
+2. 点击浏览器右上角的知更鸟图标 → 点击 **「唤出知更鸟」**。
+3. 右下角就会出现透明底 Q 版知更鸟，直接点播放视频即可开始陪伴看番！
+
+**鼠标移到知更鸟下方会浮出极简白色胶囊条：**
+- `💬`：展开输入框打字聊天 / 问看不懂的剧情
+- `🎙`：开关语音聆听（首次使用请在浏览器弹窗点“允许麦克风”）
+- `✨`：立刻瞄一眼当前画面并吐槽（最适合刚配好时测试效果）
+- `👁`：暂停/恢复自动看番吐槽
+- `📜`：展开/收起透明弹幕风历史吐槽记录
+- `—`：一键收起为角落小圆球
+- `✕`：关闭并隐藏知更鸟
+
+> **互动小彩蛋**：单击知更鸟她会弹性跳起挥手打招呼；按住拖动她会切换左右奔跑姿并记住新位置；视频暂停超过 45 秒她会自动合手打瞌睡，点播放后弹性醒来。
+
+---
+
+## 常见问题（FAQ）
+
+* **点“唤出”提示“当前页面暂不支持注入”？**
+  * 请确保你在普通网页（如 `https://www.bilibili.com/...`）而不是浏览器内置页面（`edge://...` / 新标签页），并按 `F5` 刷新后再点唤出。
+* **语音聆听点开后报错 `network`？**
+  * 浏览器原生 `Web Speech API` 在国内直连环境下可能无法连接语音服务。请去设置页「3. 语音输入设置」把识别模式切换为 **「轻量 VAD + STT 接口」**，填入硅基流动等 OpenAI 兼容 STT Key 即可稳定使用。
+* **想换成自己喜欢的二次元角色立绘？**
+  * 去设置页最下方「4. 2D 虚拟形象与自定义表情立绘」，可以直接上传 PNG 替换 6 种情绪立绘，点击保存立即生效。
+
+---
+
+## 项目结构与开发者自测
 
 ```text
 anime-companion/
 ├── manifest.json                 # Manifest V3 扩展清单
 ├── assets/
-│   ├── icon16.png / 48 / 128     # 插件图标
-│   └── avatars/*.svg             # 内置 6 套 2D 表情立绘
+│   ├── icon16.png / 48 / 128     # 扩展图标
+│   ├── robin/*.png               # 内置 9 姿态高清透明底 Q 版知更鸟
+│   └── avatars/*.svg             # 备用 SVG 表情
 ├── src/
-│   ├── shared/                   # 默认配置、存储封装、分层 Prompt 引擎
-│   ├── background/               # Service Worker、多模态 LLM 客户端、STT 客户端
-│   ├── content/                  # 视频抽帧、语音输入、2D 浮层 UI、页面主控
-│   ├── popup/                    # 插件快捷开关面板
+│   ├── shared/                   # 默认配置、存储封装、整集记忆引擎、分层 Prompt 引擎
+│   ├── background/               # Service Worker、ChatGPT OAuth PKCE、多模态 LLM/STT 客户端
+│   ├── content/                  # 1s 关键帧与高能雷达、语音输入、60fps 物理动画引擎、浮层 UI、主控
+│   ├── popup/                    # 浏览器工具栏快捷控制面板
 │   └── options/                  # 完整设置中心
-└── tests/
-    └── prompts.test.mjs          # Prompt 分层与 JSON 容错解析测试
+└── tests/                        # Node 原生单元测试（零依赖）
 ```
 
-## 本地测试
+运行本地自动化测试（需 Node.js 18+，普通用户安装插件不需要运行）：
 
 ```bash
-node --test tests/prompts.test.mjs
+node --test tests/prompts.test.mjs tests/memory.test.mjs tests/llm-timeout.test.mjs
 ```
