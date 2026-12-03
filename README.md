@@ -17,7 +17,7 @@
 - **多模型自由接入**：
   - **Google Gemini 免费层**（Google AI Studio 领 Key 即可用）；
   - **使用 ChatGPT 登录**（官方 Sign in with ChatGPT OAuth 2.0 + PKCE，直接用 Plus/Pro 套餐额度调用 Responses API，免填 API Key）；
-  - **任意 OpenAI 兼容接口**（智谱免费 `GLM-4V-Flash`、硅基流动 `Qwen2.5-VL`、OpenAI、自建中转等）。
+  - **任意 OpenAI 兼容接口**（智谱免费 `GLM-4V-Flash` / `GLM-4.5V`、硅基流动 `Qwen3-VL-8B`、OpenAI、自建中转等）。
 - **双模式语音输入**：支持浏览器原生 `Web Speech API` 或前端轻量 VAD + OpenAI 兼容 STT API（如硅基流动 `SenseVoiceSmall`）。
 
 ---
@@ -49,7 +49,7 @@
 
 #### 方式 1：使用 Google Gemini（推荐，AI Studio 免费层即可）
 1. 用 Google 账号打开 [Google AI Studio](https://aistudio.google.com/apikey)，点击 **Create API key** 生成一个免费 Key。
-2. 回到插件设置页，点击一键预设按钮 **「Gemini 2.5 Flash（AI Studio 免费层）」**（协议会自动切换为 `Google Gemini 原生格式`）。
+2. 回到插件设置页，点击一键预设按钮 **「Gemini 3.8 Flash（AI Studio 免费层）」**（协议会自动切换为 `Google Gemini 原生格式`；如需更低成本也支持手动改成 `gemini-3.5-flash-lite`）。
 3. 粘贴你的 API Key → 点击 **「测试 API 连通性」** → 看到绿色连接成功后，点击右上角 **「保存全部设置」**。
 
 #### 方式 2：使用 ChatGPT Plus / Pro 套餐额度（免填 API Key）
@@ -58,7 +58,7 @@
 3. 授权完成后登录页会自动关闭并拉取你账号下可用的模型列表，选一个支持视觉的模型 → 点击 **「测试 API 连通性」** → 点击 **「保存全部设置」**。
 
 #### 方式 3：使用国内免费/低价多模态 API 或任意中转
-* 点击 **「智谱 GLM-4V-Flash（国内免费）」**、**「硅基流动 Qwen2.5-VL」** 或 **「OpenAI / 自建中转」**，填入你的 `Base URL`、`API Key` 和 `Model`，测试通过后保存即可。
+* 点击 **「智谱 GLM-4V-Flash（国内免费）」**（付费高配可改 `glm-4.5v`）、**「硅基流动 Qwen3-VL-8B」** 或 **「OpenAI / 自建中转」**，填入你的 `Base URL`、`API Key` 和 `Model`，测试通过后保存即可。
 
 ---
 

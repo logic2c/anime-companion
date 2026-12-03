@@ -44,7 +44,7 @@ function normalizeGeminiEndpoint(baseUrl, model, apiKey) {
   )
     .trim()
     .replace(/\/+$/, "");
-  const cleanModel = (model || "gemini-2.5-flash").replace(/^models\//, "");
+  const cleanModel = (model || "gemini-3.8-flash").replace(/^models\//, "");
   return `${cleaned}/models/${encodeURIComponent(cleanModel)}:generateContent?key=${encodeURIComponent(apiKey)}`;
 }
 

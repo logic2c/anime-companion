@@ -6,7 +6,7 @@
     chatgpt_oauth: {
       provider: "chatgpt_oauth",
       baseUrl: "https://api.openai.com/v1",
-      model: "gpt-4o"
+      model: "gpt-5-mini"
     },
     zhipu: {
       provider: "openai",
@@ -16,17 +16,17 @@
     gemini: {
       provider: "gemini",
       baseUrl: "https://generativelanguage.googleapis.com/v1beta",
-      model: "gemini-2.5-flash"
+      model: "gemini-3.8-flash"
     },
     siliconflow: {
       provider: "openai",
       baseUrl: "https://api.siliconflow.cn/v1",
-      model: "Qwen/Qwen2.5-VL-7B-Instruct"
+      model: "Qwen/Qwen3-VL-8B-Instruct"
     },
     openai: {
       provider: "openai",
       baseUrl: "https://api.openai.com/v1",
-      model: "gpt-4o-mini"
+      model: "gpt-5-mini"
     }
   };
 
