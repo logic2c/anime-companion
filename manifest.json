@@ -39,6 +39,7 @@
       "js": [
         "src/shared/defaults.js",
         "src/shared/storage.js",
+        "src/shared/memory.js",
         "src/shared/prompts.js",
         "src/content/video-watcher.js",
         "src/content/voice-input.js",

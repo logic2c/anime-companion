@@ -17,6 +17,9 @@
   class VideoWatcher {
     constructor(callbacks = {}) {
       this.onHighEnergy = callbacks.onHighEnergy || (() => {});
+      this.onSubtitle = callbacks.onSubtitle || (() => {});
+      this.onTimelineSeek = callbacks.onTimelineSeek || (() => {});
+      this.onMediaChange = callbacks.onMediaChange || (() => {});
 
       this.canvas = document.createElement("canvas");
       this.ctx = this.canvas.getContext("2d", { willReadFrequently: true });
@@ -28,30 +31,37 @@
       this.thumbCanvas.height = 18;
       this.thumbCtx = this.thumbCanvas.getContext("2d", { willReadFrequently: true });
 
-      this.lastSignature = null;
+      // 隔离雷达画布，避免跨域视频污染后影响可见标签截图签名提取（ISS-2）
+      this.radarCanvas = document.createElement("canvas");
+      this.radarCanvas.width = 32;
+      this.radarCanvas.height = 18;
+      this.radarCtx = this.radarCanvas.getContext("2d", { willReadFrequently: true });
+
+      this.lastRadarSignature = null;
+      this.lastObservedSignature = null;
       this.lastKeyframeTs = 0;
 
-      // 智能关键帧缓冲（最多保留最近 6 帧）
-      this.frameRing = []; // { dataUrl, timeText, ts, diff }
-      // 最近 6 秒内的运动强度滑窗，用于识别激烈打戏 / 快切
+      this.frameRing = []; // { dataUrl, timeText, videoTimeSec, ts, diff }
       this.motionWindow = []; // { ts, diff }
 
-      this.subtitleBuffer = [];
       this.danmakuBuffer = [];
       this.recentDanmakuHits = []; // { ts, isHot }
       this.lastSceneTag = "normal_plot";
+
+      // 剧集身份与视口可见性解耦（修复 ISS-4a：滚出视口/短暂缓冲绝不误判换集）
+      this.boundVideo = null;
+      this.confirmedEpisodeKey = "";
+      this.lastVideoTimeSec = null;
+      this._onSeekHandler = () => this._handleSeekEvent();
+      this._onEmptiedHandler = () => this._checkEpisodeSwitch();
 
       this.samplerTimer = null;
       this.domTimer = null;
     }
 
-    /**
-     * 启动高频轻量巡检：
-     * - 每 1 秒做一次极轻量 32x18 帧差分析，自动挑切镜关键帧 & 感知打戏节奏
-     * - 每 1.5 秒扫一次字幕与弹幕，过滤水弹幕并检测弹幕高能爆发
-     */
     startBackgroundSampling() {
       this.stopBackgroundSampling();
+      this._attachVideoListeners(this.findAnyEpisodeVideo());
       this.samplerTimer = setInterval(() => {
         this._tickVisualRadar();
       }, 1000);
@@ -69,19 +79,141 @@
         clearInterval(this.domTimer);
         this.domTimer = null;
       }
+      this._detachVideoListeners();
     }
 
-    resetForNewVideo() {
+    clearTransientBuffers() {
       this.frameRing = [];
       this.motionWindow = [];
-      this.subtitleBuffer = [];
+      // 关键修复（ISS-4b）：跳播时同步清空弹幕缓冲，避免回看携带未来弹幕
       this.danmakuBuffer = [];
       this.recentDanmakuHits = [];
-      this.lastSignature = null;
+      this.lastRadarSignature = null;
+      this.lastObservedSignature = null;
       this.lastKeyframeTs = 0;
       this.lastSceneTag = "normal_plot";
     }
 
+    resetForNewVideo() {
+      this.clearTransientBuffers();
+      this.lastVideoTimeSec = null;
+    }
+
+    _attachVideoListeners(video) {
+      if (this.boundVideo === video) return;
+      this._detachVideoListeners();
+      if (!video) return;
+      this.boundVideo = video;
+      video.addEventListener("seeking", this._onSeekHandler);
+      video.addEventListener("seeked", this._onSeekHandler);
+      video.addEventListener("emptied", this._onEmptiedHandler);
+      video.addEventListener("loadedmetadata", this._onEmptiedHandler);
+    }
+
+    _detachVideoListeners() {
+      if (!this.boundVideo) return;
+      this.boundVideo.removeEventListener("seeking", this._onSeekHandler);
+      this.boundVideo.removeEventListener("seeked", this._onSeekHandler);
+      this.boundVideo.removeEventListener("emptied", this._onEmptiedHandler);
+      this.boundVideo.removeEventListener("loadedmetadata", this._onEmptiedHandler);
+      this.boundVideo = null;
+    }
+
+    _handleSeekEvent() {
+      const video = this.boundVideo || this.findAnyEpisodeVideo();
+      const curTime = video && Number.isFinite(video.currentTime) ? video.currentTime : null;
+      this.clearTransientBuffers();
+      this.lastVideoTimeSec = curTime;
+      this.onTimelineSeek(curTime);
+    }
+
+    /**
+     * 查找页面中的主视频节点（不要求当前在视口内、也不要求 readyState>=2），专门用于稳定追踪剧集身份
+     */
+    findAnyEpisodeVideo() {
+      const videos = Array.from(document.querySelectorAll("video"));
+      let best = null;
+      let bestArea = 0;
+      for (const v of videos) {
+        const rect = v.getBoundingClientRect();
+        const w = rect.width || v.videoWidth || 0;
+        const h = rect.height || v.videoHeight || 0;
+        if (w < 120 || h < 80) continue;
+        const area = w * h;
+        if (area > bestArea) {
+          bestArea = area;
+          best = v;
+        }
+      }
+      return best;
+    }
+
+    /**
+     * 稳定的剧集标识（修复 ISS-5）：
+     * - 有明确视频/番剧路径（如 B站 /video/BV...、/bangumi/play/ep...）时，仅以标准化 URL（路径+选集参数）为准，
+     *   同集切换清晰度导致 blob: currentSrc 变化时绝不清空整集剧情记忆！
+     * - 仅在无具体路径的根页面才回退使用 currentSrc
+     */
+    _computeStableEpisodeKey(video) {
+      let urlBase = "";
+      let hasSpecificPath = false;
+      try {
+        const u = new URL(location.href);
+        const epParam =
+          u.searchParams.get("p") ||
+          u.searchParams.get("ep") ||
+          u.searchParams.get("episode") ||
+          u.searchParams.get("v") ||
+          "";
+        hasSpecificPath = u.pathname.length > 1 || Boolean(epParam);
+        urlBase = `${u.origin}${u.pathname}${epParam ? `?ep=${epParam}` : ""}`;
+      } catch {
+        urlBase = location.href.split("#")[0];
+      }
+
+      if (hasSpecificPath) {
+        return `${urlBase}::page`;
+      }
+
+      const src = video ? (video.currentSrc || video.src || "") : "";
+      if (!src && this.confirmedEpisodeKey && this.confirmedEpisodeKey.startsWith(`${urlBase}::`)) {
+        return this.confirmedEpisodeKey;
+      }
+      return `${urlBase}::${src}`;
+    }
+
+    _checkEpisodeSwitch(video = this.findAnyEpisodeVideo()) {
+      // 页面暂时找不到任何视频节点（如滚动加载中），保留已确认剧集记忆（ISS-4a）
+      if (!video && this.confirmedEpisodeKey) {
+        let curUrlBase = "";
+        try {
+          const u = new URL(location.href);
+          const epParam = u.searchParams.get("p") || u.searchParams.get("ep") || u.searchParams.get("episode") || "";
+          curUrlBase = `${u.origin}${u.pathname}${epParam ? `?ep=${epParam}` : ""}`;
+        } catch {
+          curUrlBase = location.href.split("#")[0];
+        }
+        if (this.confirmedEpisodeKey.startsWith(`${curUrlBase}::`)) {
+          return false;
+        }
+      }
+
+      const nextKey = this._computeStableEpisodeKey(video);
+      if (this.confirmedEpisodeKey && nextKey !== this.confirmedEpisodeKey) {
+        this.confirmedEpisodeKey = nextKey;
+        this.resetForNewVideo();
+        this.onMediaChange(nextKey);
+        return true;
+      }
+      if (!this.confirmedEpisodeKey && nextKey) {
+        this.confirmedEpisodeKey = nextKey;
+      }
+      return false;
+    }
+
+    /**
+     * 仅返回当前在视口内且可绘制的主视频，用于安全截屏与画面观察
+     */
     findMainVideo() {
       const videos = Array.from(document.querySelectorAll("video"));
       let best = null;
@@ -90,6 +222,14 @@
       for (const v of videos) {
         const rect = v.getBoundingClientRect();
         if (rect.width < 120 || rect.height < 80) continue;
+        if (
+          rect.bottom <= 0 ||
+          rect.right <= 0 ||
+          rect.top >= window.innerHeight ||
+          rect.left >= window.innerWidth
+        ) {
+          continue;
+        }
         if (v.readyState < 2) continue;
         const area = rect.width * rect.height;
         if (area > bestArea) {
@@ -119,12 +259,6 @@
       return "";
     }
 
-    /**
-     * 综合近几秒的画面运动强度与弹幕爆发，判断当前场景模式：
-     * - action_intense: 激烈打戏 / 快速切镜
-     * - danmaku_burst: 弹幕突然暴涨或密集情绪词
-     * - normal_plot: 正常剧情推进
-     */
     getSceneTag() {
       const now = Date.now();
       this.motionWindow = this.motionWindow.filter((m) => now - m.ts <= 6000);
@@ -151,7 +285,13 @@
     }
 
     getContextInfo() {
-      const video = this.findMainVideo();
+      const episodeVideo = this.findAnyEpisodeVideo();
+      this._attachVideoListeners(episodeVideo);
+      this._checkEpisodeSwitch(episodeVideo);
+
+      const visibleVideo = this.findMainVideo();
+      const refVideo = visibleVideo || episodeVideo;
+
       const pageTitle = (document.title || "")
         .replace(/_哔哩哔哩_bilibili$/i, "")
         .trim()
@@ -159,36 +299,39 @@
       const pageDescription = this.getPageDescription();
       const sceneTag = this.getSceneTag();
 
-      if (!video) {
+      if (!refVideo) {
         return {
           hasVideo: false,
+          hasVisibleVideo: false,
           isPlaying: false,
           pageTitle,
           pageDescription,
           videoTimeText: "",
+          videoTimeSec: null,
           sceneTag,
-          recentSubtitles: this.subtitleBuffer.slice(-6),
           recentDanmaku: this.danmakuBuffer.slice(-8)
         };
       }
 
-      const isPlaying = !video.paused && !video.ended && video.readyState >= 2;
+      const isPlaying = !refVideo.paused && !refVideo.ended && refVideo.readyState >= 2;
+      const videoTimeSec = Number.isFinite(refVideo.currentTime) ? refVideo.currentTime : null;
       return {
-        hasVideo: true,
+        hasVideo: Boolean(visibleVideo),
+        hasVisibleVideo: Boolean(visibleVideo),
         isPlaying,
         pageTitle,
         pageDescription,
-        videoTimeText: formatSeconds(video.currentTime),
+        videoTimeText: formatSeconds(videoTimeSec),
+        videoTimeSec,
         sceneTag,
-        recentSubtitles: this.subtitleBuffer.slice(-6),
         recentDanmaku: this.danmakuBuffer.slice(-8),
-        video
+        video: visibleVideo
       };
     }
 
     /**
-     * 抓取当前帧并与近期关键帧拼成 2x2 高清四格（1024x576，每格 512x288）
-     * 单格清晰度远超旧版 3x1，硬字幕更清晰，且只消耗 1 张图
+     * 抓取当前帧并与近期同时间线关键帧拼成 2x2 高清四格
+     * 返回 signature 快照，由调用方在模型成功响应后再调用 commitObservedSignature(sig)
      */
     async captureFrame(options = {}) {
       const useStoryboard = options.storyboard !== false;
@@ -196,29 +339,37 @@
       const quality = options.quality || 0.8;
       const video = this.findMainVideo();
 
+      if (!video) {
+        return { dataUrl: null, diffScore: 0, source: "none", frameCount: 0, signature: null };
+      }
+
       let current = null;
-      if (video && video.videoWidth > 0 && video.videoHeight > 0) {
+      if (video.videoWidth > 0 && video.videoHeight > 0) {
         current = this._captureFromVideoElement(video, singleMaxWidth, quality, true);
       }
       if (!current) {
         current = await this._captureFromVisibleTab(video, singleMaxWidth, quality);
       }
       if (!current || !current.dataUrl) {
-        return { dataUrl: null, diffScore: 1, source: "none", frameCount: 0 };
+        return { dataUrl: null, diffScore: 0, source: "none", frameCount: 0, signature: null };
       }
 
-      const now = Date.now();
-      const timeText = video ? formatSeconds(video.currentTime) : "";
+      const curTimeSec = Number.isFinite(video.currentTime) ? video.currentTime : null;
+      const timeText = formatSeconds(curTimeSec);
 
-      // 取最近 22 秒内挑出的最多 3 个历史关键帧 + 此刻最新帧 => 拼成 2x2 四格
-      const recentValid = this.frameRing.filter(
-        (f) => now - f.ts >= 1500 && now - f.ts <= 22000
-      );
+      const recentValid = this.frameRing.filter((f) => {
+        if (curTimeSec !== null && Number.isFinite(f.videoTimeSec)) {
+          const delta = curTimeSec - f.videoTimeSec;
+          return delta >= 0.8 && delta <= 24;
+        }
+        const wallDelta = Date.now() - f.ts;
+        return wallDelta >= 1200 && wallDelta <= 22000;
+      });
 
       if (useStoryboard && recentValid.length >= 1) {
         const picked = this._pickEvenly(recentValid, 3);
         const framesToStitch = picked.concat([
-          { dataUrl: current.dataUrl, timeText, ts: now }
+          { dataUrl: current.dataUrl, timeText, videoTimeSec: curTimeSec, ts: Date.now() }
         ]);
         const stitched = await this._stitchGrid(framesToStitch, quality);
         if (stitched) {
@@ -226,7 +377,8 @@
             dataUrl: stitched,
             diffScore: current.diffScore,
             source: current.source,
-            frameCount: framesToStitch.length
+            frameCount: framesToStitch.length,
+            signature: current.signature || null
           };
         }
       }
@@ -235,8 +387,15 @@
         dataUrl: current.dataUrl,
         diffScore: current.diffScore,
         source: current.source,
-        frameCount: 1
+        frameCount: 1,
+        signature: current.signature || null
       };
+    }
+
+    commitObservedSignature(sig) {
+      if (sig) {
+        this.lastObservedSignature = sig;
+      }
     }
 
     _pickEvenly(arr, maxCount) {
@@ -250,11 +409,27 @@
     }
 
     _tickVisualRadar() {
+      const episodeVideo = this.findAnyEpisodeVideo();
+      this._attachVideoListeners(episodeVideo);
+      if (this._checkEpisodeSwitch(episodeVideo)) return;
+
       const video = this.findMainVideo();
       if (!video || video.paused || video.ended || video.readyState < 2) return;
 
-      // 只画 32x18 缩略图测帧差，几乎 0 CPU
-      const diff = this._measureVideoDiff(video);
+      const curTimeSec = Number.isFinite(video.currentTime) ? video.currentTime : null;
+      if (
+        curTimeSec !== null &&
+        this.lastVideoTimeSec !== null &&
+        (curTimeSec < this.lastVideoTimeSec - 1.5 || curTimeSec - this.lastVideoTimeSec > 4.5)
+      ) {
+        this.clearTransientBuffers();
+        this.lastVideoTimeSec = curTimeSec;
+        this.onTimelineSeek(curTimeSec);
+        return;
+      }
+      this.lastVideoTimeSec = curTimeSec;
+
+      const diff = this._measureRadarDiff(video);
       if (diff === null) return;
 
       const now = Date.now();
@@ -262,7 +437,6 @@
       if (this.motionWindow.length > 10) this.motionWindow.shift();
 
       const sinceLastKey = now - this.lastKeyframeTs;
-      // 明显切镜（diff >= 0.11）或保底每 3.5 秒留一帧关键帧（防止漏台词）
       const shouldStoreKeyframe =
         (diff >= 0.11 && sinceLastKey >= 1500) || sinceLastKey >= 3500;
 
@@ -272,7 +446,8 @@
           this.lastKeyframeTs = now;
           this.frameRing.push({
             dataUrl: shot.dataUrl,
-            timeText: formatSeconds(video.currentTime),
+            timeText: formatSeconds(curTimeSec),
+            videoTimeSec: curTimeSec,
             ts: now,
             diff
           });
@@ -282,37 +457,61 @@
         }
       }
 
-      // 实时检测高能打戏，主动通知控制器提前唤醒
       const tag = this.getSceneTag();
       if (tag === "action_intense") {
-        this.onHighEnergy("action_intense");
+        this.onHighEnergy("action_intense", curTimeSec);
       }
     }
 
-    _measureVideoDiff(video) {
+    _extractSignature(source, useRadarCanvas = false) {
+      const ctx = useRadarCanvas ? this.radarCtx : this.thumbCtx;
+      ctx.drawImage(source, 0, 0, 32, 18);
+      const data = ctx.getImageData(0, 0, 32, 18).data;
+      const sig = new Uint8Array(32 * 18);
+      for (let i = 0, j = 0; i < data.length; i += 4, j++) {
+        sig[j] = (data[i] * 3 + data[i + 1] * 6 + data[i + 2]) / 10;
+      }
+      return sig;
+    }
+
+    _resetRadarCanvas() {
+      this.radarCanvas = document.createElement("canvas");
+      this.radarCanvas.width = 32;
+      this.radarCanvas.height = 18;
+      this.radarCtx = this.radarCanvas.getContext("2d", { willReadFrequently: true });
+    }
+
+    _diffSignatures(a, b) {
+      if (!a || !b || a.length !== b.length) return 1;
+      let sum = 0;
+      for (let i = 0; i < a.length; i++) {
+        sum += Math.abs(a[i] - b[i]);
+      }
+      return sum / (a.length * 255);
+    }
+
+    _measureRadarDiff(video) {
       try {
-        this.thumbCtx.drawImage(video, 0, 0, 32, 18);
-        const data = this.thumbCtx.getImageData(0, 0, 32, 18).data;
-        const signature = new Uint8Array(32 * 18);
-        for (let i = 0, j = 0; i < data.length; i += 4, j++) {
-          signature[j] = (data[i] * 3 + data[i + 1] * 6 + data[i + 2]) / 10;
+        const sig = this._extractSignature(video, true);
+        // 关键修复（ISS-9）：首帧仅建立基线，不把初始 diff=1 塞进运动窗口误判打戏
+        if (!this.lastRadarSignature) {
+          this.lastRadarSignature = sig;
+          return null;
         }
-        if (!this.lastSignature) {
-          this.lastSignature = signature;
-          return 0.2;
-        }
-        let sumDiff = 0;
-        for (let i = 0; i < signature.length; i++) {
-          sumDiff += Math.abs(signature[i] - this.lastSignature[i]);
-        }
-        this.lastSignature = signature;
-        return sumDiff / (signature.length * 255);
+        const diff = this._diffSignatures(sig, this.lastRadarSignature);
+        this.lastRadarSignature = sig;
+        return diff;
       } catch {
+        this._resetRadarCanvas();
         return null;
       }
     }
 
     _sampleSubtitlesAndDanmaku() {
+      const video = this.findAnyEpisodeVideo();
+      const curTimeSec = video && Number.isFinite(video.currentTime) ? video.currentTime : null;
+      const timeText = formatSeconds(curTimeSec);
+
       const subSelectors = [
         ".bpx-player-subtitle-panel-text",
         ".bilibili-player-video-subtitle",
@@ -327,12 +526,11 @@
             .filter(Boolean)
             .join(" ")
             .slice(0, 100);
-          if (text) this._pushUnique(this.subtitleBuffer, text, 10);
+          if (text) this.onSubtitle(text, timeText, curTimeSec);
           break;
         }
       }
 
-      const video = this.findMainVideo();
       if (video && video.textTracks) {
         for (let i = 0; i < video.textTracks.length; i++) {
           const track = video.textTracks[i];
@@ -342,7 +540,7 @@
               .filter(Boolean)
               .join(" ")
               .slice(0, 100);
-            if (cueText) this._pushUnique(this.subtitleBuffer, cueText, 10);
+            if (cueText) this.onSubtitle(cueText, timeText, curTimeSec);
           }
         }
       }
@@ -377,7 +575,7 @@
       }
 
       if (hotAdded >= 2 || this.getSceneTag() === "danmaku_burst") {
-        this.onHighEnergy("danmaku_burst");
+        this.onHighEnergy("danmaku_burst", curTimeSec);
       }
     }
 
@@ -390,10 +588,6 @@
       }
     }
 
-    /**
-     * 拼成 2x2 清晰网格（2张时横向 2x1，3~4张时 2x2 网格）
-     * 每格 512px 宽，清晰呈现硬字幕和人物微表情
-     */
     async _stitchGrid(frames, quality) {
       try {
         const imgs = await Promise.all(
@@ -442,7 +636,7 @@
       }
     }
 
-    _captureFromVideoElement(video, maxWidth, quality, updateDiff = true) {
+    _captureFromVideoElement(video, maxWidth, quality, compareObserved = true) {
       try {
         const scale = Math.min(1, maxWidth / video.videoWidth);
         const w = Math.max(64, Math.round(video.videoWidth * scale));
@@ -451,18 +645,56 @@
         this.canvas.height = h;
         this.ctx.drawImage(video, 0, 0, w, h);
 
-        const diffScore = updateDiff ? this._computeDiffFromCanvas(this.canvas) : 1;
+        let diffScore = 1;
+        let signature = null;
+        if (compareObserved) {
+          signature = this._extractSignature(this.canvas);
+          diffScore = this._diffSignatures(signature, this.lastObservedSignature);
+        }
         const dataUrl = this.canvas.toDataURL("image/jpeg", quality);
-        return { dataUrl, diffScore, source: "video" };
+        return { dataUrl, diffScore, source: "video", signature };
       } catch {
         return null;
       }
     }
 
     async _captureFromVisibleTab(video, maxWidth, quality) {
+      if (!video || document.visibilityState !== "visible") {
+        return { dataUrl: null, diffScore: 0, source: "none", signature: null };
+      }
+      const startEpisodeKey = this.confirmedEpisodeKey;
+      const rectBefore = video.getBoundingClientRect();
+      const visLeft = Math.max(0, rectBefore.left);
+      const visTop = Math.max(0, rectBefore.top);
+      const visRight = Math.min(window.innerWidth, rectBefore.right);
+      const visBottom = Math.min(window.innerHeight, rectBefore.bottom);
+      const visW = visRight - visLeft;
+      const visH = visBottom - visTop;
+
+      if (visW < 120 || visH < 80) {
+        return { dataUrl: null, diffScore: 0, source: "none", signature: null };
+      }
+
       const resp = await chrome.runtime.sendMessage({ type: "CAPTURE_TAB" });
       if (!resp || !resp.ok || !resp.dataUrl) {
-        return { dataUrl: null, diffScore: 1, source: "none" };
+        return { dataUrl: null, diffScore: 0, source: "none", signature: null };
+      }
+
+      // 关键修复（ISS-7a）：异步收到截屏后复核页面可见性、视频身份与位置，防止切标签页/滚屏误裁
+      if (document.visibilityState !== "visible") {
+        return { dataUrl: null, diffScore: 0, source: "none", signature: null };
+      }
+      if (this.findMainVideo() !== video || this.confirmedEpisodeKey !== startEpisodeKey) {
+        return { dataUrl: null, diffScore: 0, source: "none", signature: null };
+      }
+      const rectAfter = video.getBoundingClientRect();
+      if (
+        Math.abs(rectAfter.left - rectBefore.left) > 24 ||
+        Math.abs(rectAfter.top - rectBefore.top) > 24 ||
+        Math.abs(rectAfter.width - rectBefore.width) > 24 ||
+        Math.abs(rectAfter.height - rectBefore.height) > 24
+      ) {
+        return { dataUrl: null, diffScore: 0, source: "none", signature: null };
       }
 
       const img = await new Promise((resolve, reject) => {
@@ -473,22 +705,15 @@
       });
 
       const dpr = window.devicePixelRatio || 1;
-      let sx = 0;
-      let sy = 0;
-      let sw = img.width;
-      let sh = img.height;
-
-      if (video) {
-        const rect = video.getBoundingClientRect();
-        if (rect.width > 100 && rect.height > 80) {
-          sx = Math.max(0, Math.round(rect.left * dpr));
-          sy = Math.max(0, Math.round(rect.top * dpr));
-          sw = Math.min(img.width - sx, Math.round(rect.width * dpr));
-          sh = Math.min(img.height - sy, Math.round(rect.height * dpr));
-        }
+      const sx = Math.max(0, Math.round(visLeft * dpr));
+      const sy = Math.max(0, Math.round(visTop * dpr));
+      const sw = Math.min(img.width - sx, Math.round(visW * dpr));
+      const sh = Math.min(img.height - sy, Math.round(visH * dpr));
+      if (sw < 64 || sh < 36) {
+        return { dataUrl: null, diffScore: 0, source: "none", signature: null };
       }
 
-      const scale = Math.min(1, maxWidth / Math.max(1, sw));
+      const scale = Math.min(1, maxWidth / sw);
       const w = Math.max(64, Math.round(sw * scale));
       const h = Math.max(36, Math.round(sh * scale));
 
@@ -496,32 +721,10 @@
       this.canvas.height = h;
       this.ctx.drawImage(img, sx, sy, sw, sh, 0, 0, w, h);
 
-      const diffScore = this._computeDiffFromCanvas(this.canvas);
+      const signature = this._extractSignature(this.canvas);
+      const diffScore = this._diffSignatures(signature, this.lastObservedSignature);
       const dataUrl = this.canvas.toDataURL("image/jpeg", quality);
-      return { dataUrl, diffScore, source: "tab" };
-    }
-
-    _computeDiffFromCanvas(sourceCanvas) {
-      try {
-        this.thumbCtx.drawImage(sourceCanvas, 0, 0, 32, 18);
-        const data = this.thumbCtx.getImageData(0, 0, 32, 18).data;
-        const signature = new Uint8Array(32 * 18);
-        for (let i = 0, j = 0; i < data.length; i += 4, j++) {
-          signature[j] = (data[i] * 3 + data[i + 1] * 6 + data[i + 2]) / 10;
-        }
-        if (!this.lastSignature) {
-          this.lastSignature = signature;
-          return 1;
-        }
-        let sumDiff = 0;
-        for (let i = 0; i < signature.length; i++) {
-          sumDiff += Math.abs(signature[i] - this.lastSignature[i]);
-        }
-        this.lastSignature = signature;
-        return sumDiff / (signature.length * 255);
-      } catch {
-        return 1;
-      }
+      return { dataUrl, diffScore, source: "tab", signature };
     }
   }
 

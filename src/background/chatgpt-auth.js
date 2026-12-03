@@ -241,7 +241,7 @@ export async function signInWithChatGpt() {
   return getPublicAuthSummary();
 }
 
-export async function getValidChatGptAccessToken() {
+export async function getValidChatGptAccessToken(signal) {
   const s = await getChatGptAuthState();
   if (!s.accessToken && !s.refreshToken) {
     throw new Error("尚未登录 ChatGPT，请先在插件设置页点击「使用 ChatGPT 登录」。");
@@ -266,7 +266,8 @@ export async function getValidChatGptAccessToken() {
   const res = await fetch(TOKEN_ENDPOINT, {
     method: "POST",
     headers: { "Content-Type": "application/x-www-form-urlencoded" },
-    body: body.toString()
+    body: body.toString(),
+    signal
   });
 
   if (!res.ok) {

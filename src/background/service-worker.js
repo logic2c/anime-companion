@@ -25,16 +25,51 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   }
 
   if (message.type === "CAPTURE_TAB") {
-    const windowId = sender?.tab?.windowId;
-    chrome.tabs.captureVisibleTab(windowId, { format: "jpeg", quality: 60 }, (dataUrl) => {
-      if (chrome.runtime.lastError || !dataUrl) {
-        sendResponse({
-          ok: false,
-          error: chrome.runtime.lastError?.message || "截屏失败"
-        });
+    const senderTab = sender?.tab;
+    if (!senderTab || !senderTab.active || senderTab.windowId === undefined) {
+      sendResponse({ ok: false, error: "当前标签页不是前台活动标签，已跳过截屏" });
+      return false;
+    }
+    const windowId = senderTab.windowId;
+    const expectedTabId = senderTab.id;
+
+    // 截图期间监听标签激活事件，彻底杜绝 A->B->A 瞬切误截隐私页（ISS-7）
+    let switchedDuringCapture = false;
+    const onTabActivated = (activeInfo) => {
+      if (activeInfo.windowId === windowId && activeInfo.tabId !== expectedTabId) {
+        switchedDuringCapture = true;
+      }
+    };
+    chrome.tabs.onActivated.addListener(onTabActivated);
+
+    const finishCapture = (payload) => {
+      chrome.tabs.onActivated.removeListener(onTabActivated);
+      sendResponse(payload);
+    };
+
+    chrome.tabs.query({ active: true, windowId }, (tabs) => {
+      const activeTab = tabs && tabs[0];
+      if (switchedDuringCapture || !activeTab || activeTab.id !== expectedTabId) {
+        finishCapture({ ok: false, error: "活动标签已切换，已取消截屏" });
         return;
       }
-      sendResponse({ ok: true, dataUrl });
+      chrome.tabs.captureVisibleTab(windowId, { format: "jpeg", quality: 65 }, (dataUrl) => {
+        if (chrome.runtime.lastError || !dataUrl) {
+          finishCapture({
+            ok: false,
+            error: chrome.runtime.lastError?.message || "截屏失败"
+          });
+          return;
+        }
+        chrome.tabs.query({ active: true, windowId }, (afterTabs) => {
+          const afterTab = afterTabs && afterTabs[0];
+          if (switchedDuringCapture || !afterTab || afterTab.id !== expectedTabId) {
+            finishCapture({ ok: false, error: "截屏期间标签已切换，已丢弃截图" });
+            return;
+          }
+          finishCapture({ ok: true, dataUrl, tabId: expectedTabId });
+        });
+      });
     });
     return true;
   }
