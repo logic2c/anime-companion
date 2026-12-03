@@ -4,7 +4,9 @@
   class CompanionController {
     constructor() {
       this.settings = null;
-      this.watcher = new AC.VideoWatcher();
+      this.watcher = new AC.VideoWatcher({
+        onHighEnergy: (sceneTag) => this.handleHighEnergyTrigger(sceneTag)
+      });
       this.ui = new AC.AvatarUI({
         onToggleWatch: () => this.toggleWatching(),
         onToggleVoice: () => this.toggleVoice(),
@@ -36,9 +38,14 @@
       this.watchTimer = null;
       this.isBusy = false;
       this.lastSpokeAt = 0;
+      this.lastHighEnergyTriggerAt = 0;
       this.lastActiveVideoAt = Date.now();
       this.isSleepy = false;
       this.idleCheckTimer = null;
+
+      // 双层记忆：本集剧情脉络本 + 短期对话滑窗
+      this.currentPageUrl = location.href;
+      this.storyMemory = []; // { text, videoTime, ts }
       this.recentHistory = [];
 
       this._bindRuntimeMessages();
@@ -56,13 +63,17 @@
       this.ui.mount(this.settings);
       this.enabled = true;
       this.watching = true;
+      this._syncUrlState();
       this.watcher.startBackgroundSampling();
       this._restartWatchLoop();
       this._startIdleMonitor();
       this.ui.setControlState({ watching: this.watching, listening: this.listening });
 
       if (!this._isLlmReady()) {
-        this.ui.showSpeech("还没配置模型或登录 ChatGPT 哦，点插件图标打开设置页配一下就能一起看番啦！", "thinking");
+        this.ui.showSpeech(
+          "还没配置模型或登录 ChatGPT 哦，点插件图标打开设置页配一下就能一起看番啦！",
+          "thinking"
+        );
         this.ui.setStatus("请先配置模型", "error");
       } else {
         this.ui.showSpeech("就位啦，直接播放我就陪你一起看～", "happy", { durationMs: 4200 });
@@ -112,11 +123,20 @@
       }
     }
 
+    _syncUrlState() {
+      if (location.href !== this.currentPageUrl) {
+        this.currentPageUrl = location.href;
+        this.storyMemory = [];
+        this.recentHistory = [];
+        this.watcher.resetForNewVideo();
+      }
+    }
+
     _restartWatchLoop() {
       this._stopWatchLoop();
       const intervalSec = Math.max(
-        10,
-        Number(this.settings?.prompt?.watchIntervalSec) || 25
+        8,
+        Number(this.settings?.prompt?.watchIntervalSec) || 16
       );
       this.watchTimer = setInterval(() => {
         this.triggerWatchTick(false);
@@ -136,6 +156,7 @@
       this.isSleepy = false;
       this.idleCheckTimer = setInterval(() => {
         if (!this.enabled || this.isBusy) return;
+        this._syncUrlState();
         const ctx = this.watcher.getContextInfo();
         if (ctx.isPlaying) {
           this.lastActiveVideoAt = Date.now();
@@ -144,7 +165,6 @@
             this.ui.setEmotion("neutral", true);
           }
         } else if (!this.isSleepy && Date.now() - this.lastActiveVideoAt > 45000) {
-          // 视频暂停超过 45 秒，知更鸟自动进入犯困摸鱼状态
           this.isSleepy = true;
           this.ui.setEmotion("sleepy", true);
         }
@@ -166,8 +186,28 @@
       return Boolean(this.settings.llm.apiKey);
     }
 
-    async triggerWatchTick(force = false) {
+    /**
+     * 高能事件驱动唤醒：激烈打戏或弹幕爆发时，不等常规长冷却，满足 10 秒最短间隔即响应
+     */
+    handleHighEnergyTrigger(sceneTag) {
+      if (!this.enabled || !this.watching || this.isBusy) return;
+      const now = Date.now();
+      if (now - this.lastSpokeAt < 10000) return;
+      if (now - this.lastHighEnergyTriggerAt < 11000) return;
+      this.lastHighEnergyTriggerAt = now;
+      this.triggerWatchTick(false, sceneTag);
+    }
+
+    _computeBubbleDuration(text) {
+      const base = Number(this.settings?.avatar?.bubbleDurationMs) || 7500;
+      const len = (text || "").length;
+      if (len <= 28) return base;
+      return Math.min(18000, Math.max(base, 5500 + len * 130));
+    }
+
+    async triggerWatchTick(force = false, overrideSceneTag = null) {
       if (!this.enabled || this.isBusy) return;
+      this._syncUrlState();
       if (!this.settings) this.settings = await AC.getSettings();
       if (!this._isLlmReady()) {
         if (force) {
@@ -181,9 +221,15 @@
         return;
       }
 
-      const cooldownMs =
-        Math.max(10, Number(this.settings?.prompt?.cooldownSec) || 45) * 1000;
-      if (!force && Date.now() - this.lastSpokeAt < cooldownMs) {
+      const sceneTag = overrideSceneTag || ctx.sceneTag || "normal_plot";
+      const isHighEnergy = sceneTag === "action_intense" || sceneTag === "danmaku_burst";
+      const normalCooldownMs =
+        Math.max(10, Number(this.settings?.prompt?.cooldownSec) || 22) * 1000;
+      const effectiveCooldownMs = isHighEnergy
+        ? Math.min(10000, normalCooldownMs)
+        : normalCooldownMs;
+
+      if (!force && Date.now() - this.lastSpokeAt < effectiveCooldownMs) {
         return;
       }
 
@@ -197,32 +243,39 @@
         const frame = await this.watcher.captureFrame({
           storyboard: true,
           maxWidth: 768,
-          quality: 0.78
+          quality: 0.8
         });
         if (!frame.dataUrl) {
           if (force) this.ui.showSpeech("没截到画面呢，换个视频页面试试？", "speechless");
           return;
         }
-        if (!force && frame.diffScore < 0.02) {
+        if (!force && !isHighEnergy && frame.diffScore < 0.015) {
           return;
         }
 
-        const systemPrompt = AC.buildSystemPrompt(this.settings, "watch");
+        const systemPrompt = AC.buildSystemPrompt(this.settings, "watch", sceneTag);
         const userText = AC.buildUserTurnText({
           triggerType: "watch",
+          sceneTag,
           pageTitle: ctx.pageTitle,
           pageDescription: ctx.pageDescription,
           videoTimeText: ctx.videoTimeText,
           frameCount: frame.frameCount || 1,
           recentSubtitles: ctx.recentSubtitles,
           recentDanmaku: ctx.recentDanmaku,
+          storyMemory: this.storyMemory,
           recentHistory: this.recentHistory
         });
+
+        const llmConfig = {
+          ...this.settings.llm,
+          maxTokens: Math.max(240, Number(this.settings.llm.maxTokens) || 260)
+        };
 
         const resp = await chrome.runtime.sendMessage({
           type: "LLM_CHAT",
           payload: {
-            llm: this.settings.llm,
+            llm: llmConfig,
             systemPrompt,
             userText,
             imageDataUrl: frame.dataUrl
@@ -237,10 +290,16 @@
         }
 
         const parsed = AC.parseCompanionResponse(resp.rawText, "watch");
+        if (parsed.storyNote) {
+          this._pushStoryNote(parsed.storyNote, ctx.videoTimeText);
+        }
+
         if (parsed.speak && parsed.text) {
           this.lastSpokeAt = Date.now();
           this._pushHistory("assistant", parsed.text, ctx.videoTimeText);
-          this.ui.showSpeech(parsed.text, parsed.emotion);
+          this.ui.showSpeech(parsed.text, parsed.emotion, {
+            durationMs: this._computeBubbleDuration(parsed.text)
+          });
         } else if (force) {
           this.ui.showSpeech("这会儿画面挺平稳的，先专心看吧～", "neutral", { durationMs: 3500 });
         }
@@ -260,6 +319,7 @@
     async handleUserMessage(text) {
       const cleanText = (text || "").trim();
       if (!cleanText || !this.enabled) return;
+      this._syncUrlState();
       if (!this.settings) this.settings = await AC.getSettings();
       if (!this._isLlmReady()) {
         this.ui.showSpeech("请先在设置页填写 API Key 或登录 ChatGPT 再聊天哦。", "thinking");
@@ -276,11 +336,12 @@
         const frame = await this.watcher.captureFrame({
           storyboard: true,
           maxWidth: 768,
-          quality: 0.78
+          quality: 0.8
         });
-        const systemPrompt = AC.buildSystemPrompt(this.settings, "user");
+        const systemPrompt = AC.buildSystemPrompt(this.settings, "user", ctx.sceneTag);
         const userText = AC.buildUserTurnText({
           triggerType: "user",
+          sceneTag: ctx.sceneTag,
           userMessage: cleanText,
           pageTitle: ctx.pageTitle,
           pageDescription: ctx.pageDescription,
@@ -288,13 +349,20 @@
           frameCount: frame.frameCount || 1,
           recentSubtitles: ctx.recentSubtitles,
           recentDanmaku: ctx.recentDanmaku,
+          storyMemory: this.storyMemory,
           recentHistory: this.recentHistory.slice(0, -1)
         });
+
+        // 用户主动提问/聊天时放宽 maxTokens，方便清晰解释剧情前因后果
+        const llmConfig = {
+          ...this.settings.llm,
+          maxTokens: Math.max(480, Number(this.settings.llm.maxTokens) || 260)
+        };
 
         const resp = await chrome.runtime.sendMessage({
           type: "LLM_CHAT",
           payload: {
-            llm: this.settings.llm,
+            llm: llmConfig,
             systemPrompt,
             userText,
             imageDataUrl: frame.dataUrl
@@ -307,10 +375,16 @@
         }
 
         const parsed = AC.parseCompanionResponse(resp.rawText, "user");
+        if (parsed.storyNote) {
+          this._pushStoryNote(parsed.storyNote, ctx.videoTimeText);
+        }
+
         const replyText = parsed.text || "嗯嗯，我在听呢！";
         this.lastSpokeAt = Date.now();
         this._pushHistory("assistant", replyText, ctx.videoTimeText);
-        this.ui.showSpeech(replyText, parsed.emotion);
+        this.ui.showSpeech(replyText, parsed.emotion, {
+          durationMs: this._computeBubbleDuration(replyText)
+        });
       } catch (err) {
         this.ui.showSpeech(`出错了：${err.message}`, "speechless");
       } finally {
@@ -322,10 +396,21 @@
       }
     }
 
+    _pushStoryNote(noteText, videoTime = "") {
+      const clean = (noteText || "").trim();
+      if (!clean) return;
+      const last = this.storyMemory[this.storyMemory.length - 1];
+      if (last && last.text === clean) return;
+      this.storyMemory.push({ text: clean, videoTime, ts: Date.now() });
+      if (this.storyMemory.length > 14) {
+        this.storyMemory = this.storyMemory.slice(-14);
+      }
+    }
+
     _pushHistory(role, text, videoTime = "") {
       this.recentHistory.push({ role, text, videoTime, ts: Date.now() });
-      if (this.recentHistory.length > 10) {
-        this.recentHistory = this.recentHistory.slice(-10);
+      if (this.recentHistory.length > 12) {
+        this.recentHistory = this.recentHistory.slice(-12);
       }
       this.ui.appendHistory(role, text, videoTime);
     }

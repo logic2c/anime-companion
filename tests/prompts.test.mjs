@@ -14,36 +14,50 @@ test("buildSystemPrompt separates behavior rules, chattiness, persona, and proto
     }
   });
 
-  const watchPrompt = prompts.buildSystemPrompt(settings, "watch");
+  const watchPrompt = prompts.buildSystemPrompt(settings, "watch", "normal_plot");
   assert.match(watchPrompt, /1\. 看番行为规范/);
   assert.match(watchPrompt, /2\. 发言节奏偏好/);
   assert.match(watchPrompt, /3\. 你的角色人设/);
   assert.match(watchPrompt, /傲娇小猫娘/);
   assert.match(watchPrompt, /4\. 输出协议/);
-  assert.match(watchPrompt, /speak: false/);
+  assert.match(watchPrompt, /story_note/);
 
-  const userPrompt = prompts.buildSystemPrompt(settings, "user");
+  const actionPrompt = prompts.buildSystemPrompt(settings, "watch", "action_intense");
+  assert.match(actionPrompt, /4~14 字/);
+
+  const userPrompt = prompts.buildSystemPrompt(settings, "user", "normal_plot");
   assert.match(userPrompt, /speak 必须为 true/);
 });
 
-test("parseCompanionResponse parses fenced JSON and enforces valid emotion", () => {
-  const raw = '```json\n{"speak": true, "emotion": "surprised", "text": "卧槽这波反转太狠了吧！"}\n```';
+test("parseCompanionResponse parses fenced JSON, story_note, and enforces valid emotion", () => {
+  const raw =
+    '```json\n{"speak": true, "emotion": "surprised", "text": "卧槽这波反转太狠了！", "story_note": "黑衣人临阵反水帮了开司"}\n```';
   const res = prompts.parseCompanionResponse(raw, "watch");
   assert.deepEqual(res, {
     speak: true,
     emotion: "surprised",
-    text: "卧槽这波反转太狠了吧！"
+    text: "卧槽这波反转太狠了！",
+    storyNote: "黑衣人临阵反水帮了开司"
   });
 
   const badEmotion = '{"speak": true, "emotion": "angry_unknown", "text": "笑死"}';
   const res2 = prompts.parseCompanionResponse(badEmotion, "watch");
   assert.equal(res2.emotion, "neutral");
   assert.equal(res2.speak, true);
+  assert.equal(res2.storyNote, "");
 });
 
 test("parseCompanionResponse handles silent and plain text fallbacks", () => {
-  const silentRes = prompts.parseCompanionResponse('{"speak": false, "emotion": "neutral", "text": ""}', "watch");
-  assert.deepEqual(silentRes, { speak: false, emotion: "neutral", text: "" });
+  const silentRes = prompts.parseCompanionResponse(
+    '{"speak": false, "emotion": "neutral", "text": "", "story_note": "新角色出场"}',
+    "watch"
+  );
+  assert.deepEqual(silentRes, {
+    speak: false,
+    emotion: "neutral",
+    text: "",
+    storyNote: "新角色出场"
+  });
 
   const silentMarker = prompts.parseCompanionResponse("[SILENT]", "watch");
   assert.equal(silentMarker.speak, false);
@@ -53,19 +67,24 @@ test("parseCompanionResponse handles silent and plain text fallbacks", () => {
   assert.equal(plainUserReply.text, "男主这段确实太憨了哈哈");
 });
 
-test("buildUserTurnText includes storyboard note, subtitles, and danmaku context", () => {
+test("buildUserTurnText includes 2x2 grid note, storyMemory, sceneTag, subtitles, and danmaku", () => {
   const txt = prompts.buildUserTurnText({
     triggerType: "watch",
+    sceneTag: "action_intense",
     pageTitle: "葬送的芙莉莲 第1集",
     pageDescription: "勇者一行人打倒魔王之后的故事",
     videoTimeText: "04:20",
-    frameCount: 3,
+    frameCount: 4,
+    storyMemory: [{ videoTime: "01:10", text: "勇者小队凯旋回城，约定五十年后再看流星雨" }],
     recentSubtitles: ["十年不过转瞬即逝"],
     recentDanmaku: ["泪目", "神回预定"],
     recentHistory: [{ role: "assistant", text: "开场BGM就起鸡皮疙瘩了", videoTime: "01:15" }]
   });
 
-  assert.match(txt, /3 格连续画面/);
+  assert.match(txt, /4 格关键帧网格/);
+  assert.match(txt, /本集已发生的剧情脉络/);
+  assert.match(txt, /五十年后再看流星雨/);
+  assert.match(txt, /激烈打戏/);
   assert.match(txt, /十年不过转瞬即逝/);
   assert.match(txt, /泪目 \| 神回预定/);
   assert.match(txt, /\[01:15\]/);
